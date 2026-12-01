@@ -1020,16 +1020,18 @@ def test_temporal_reconcile_schedules(data):
     with patch.dict('os.environ', {'FEATURE_DATA_WAREHOUSE': 'false', 'FEATURE_LOGS_METRICS_TRACES': 'false', 'FEATURE_SESSION_REPLAY': 'false', 'FEATURE_ERROR_TRACKING': 'false'}), patch.object(ts_ns['importlib'], 'import_module', side_effect=lambda m: fake_modules[m]):
         core_only = ts_ns['_select_schedules']('self-hosted')
         disabled_all = ts_ns['_select_disabled_schedule_ids']('self-hosted')
-    assert len(core_only) == 12 and {
+    assert len(core_only) == 14 and {
         'create_alerts_platform_tick_schedule',
         'create_experiment_regular_metrics_schedules',
         'create_health_check_schedules',
         'create_cleanup_data_quality_check_runs_schedule',
         'create_reconcile_metric_schedules_schedule',
         'create_upgrade_queries_schedule',
-    }.issubset({fn.__name__ for fn in core_only}), f'expected 12 core schedule registrations when optional features disabled, got {len(core_only)}'
-    assert len(disabled_all) == 12 and {
-        'logs-alert-check-schedule',
+        'cleanup_retired_logs_alert_check_schedule',
+        'cleanup_purge_deleted_recording_metadata_schedule',
+    }.issubset({fn.__name__ for fn in core_only}), f'expected 14 core schedule registrations when optional features disabled, got {len(core_only)}'
+    assert len(disabled_all) == 10 and {
+        'metrics-recording-rules-schedule',
         'warehouse-sources-queue-partition-management-schedule',
         'error-tracking-built-in-filters-refresh-schedule',
         'error-tracking-tag-rule-sweep-schedule',
@@ -1214,7 +1216,7 @@ def test_temporal_reconcile_schedules(data):
     op_state['add_calls'].clear()
     registered.clear()
     events.clear()
-    del_state['exc_by_id'] = {'logs-alert-check-schedule': FakeRPCError('not found', FakeRPCStatusCode.NOT_FOUND)}
+    del_state['exc_by_id'] = {'metrics-recording-rules-schedule': FakeRPCError('not found', FakeRPCStatusCode.NOT_FOUND)}
     cleanup_out = io.StringIO()
     with patch.object(sys, 'stdout', cleanup_out), patch.dict('sys.modules', fake_sys_mods), patch.dict('os.environ', {
         'TEMPORAL_SCHEDULES_MODE': 'self-hosted',
@@ -1228,11 +1230,10 @@ def test_temporal_reconcile_schedules(data):
     assert op_state['add_calls'] == [] and 'All PostHog Temporal search attributes already registered' in cleanup_out.getvalue()
     assert set(deleted_ids) == {
         'warehouse-sources-queue-partition-management-schedule',
-        'logs-alert-check-schedule',
         'metrics-recording-rules-schedule',
     }
-    assert 'Removed 2 stale disabled-feature Temporal schedule(s)' in cleanup_out.getvalue()
-    assert len(registered) == 21 and 'Reconciled 21 Temporal schedule registration(s)' in cleanup_out.getvalue()
+    assert 'Removed 1 stale disabled-feature Temporal schedule(s)' in cleanup_out.getvalue()
+    assert len(registered) == 22 and 'Reconciled 22 Temporal schedule registration(s)' in cleanup_out.getvalue()
 
     # Non-NOT_FOUND deletion RPC errors must raise rather than being swallowed.
     deleted_ids.clear()

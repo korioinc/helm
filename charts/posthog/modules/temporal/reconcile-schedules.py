@@ -17,7 +17,9 @@ CORE_SCHEDULES = (
     ("products.subscriptions.backend.temporal.schedule", "create_schedule_all_subscriptions_schedule"),
     ("products.data_quality.backend.temporal.schedule", "create_cleanup_data_quality_check_runs_schedule"),
     ("products.data_quality.backend.temporal.schedule", "create_reconcile_metric_schedules_schedule"),
-    ("posthog.temporal.schedule", "create_upgrade_queries_schedule"),
+    ("products.product_analytics.backend.temporal.schedule", "create_upgrade_queries_schedule"),
+    ("posthog.temporal.schedule", "cleanup_retired_logs_alert_check_schedule"),
+    ("posthog.temporal.schedule", "cleanup_purge_deleted_recording_metadata_schedule"),
 )
 
 FEATURE_SCHEDULES = (
@@ -35,11 +37,6 @@ FEATURE_SCHEDULES = (
         "FEATURE_LOGS_METRICS_TRACES",
         (
             (
-                "posthog.temporal.logs_alerting.schedule",
-                "create_logs_alert_check_schedule",
-                "logs-alert-check-schedule",
-            ),
-            (
                 "products.metrics.backend.temporal.recording_rules",
                 "create_metrics_recording_rules_schedule",
                 "metrics-recording-rules-schedule",
@@ -53,11 +50,6 @@ FEATURE_SCHEDULES = (
                 "posthog.temporal.schedule",
                 "create_count_all_playlists_schedule",
                 "count-all-playlists-schedule",
-            ),
-            (
-                "posthog.temporal.schedule",
-                "create_purge_deleted_recording_metadata_schedule",
-                "purge-deleted-recording-metadata-schedule",
             ),
             (
                 "posthog.temporal.schedule",
