@@ -2506,7 +2506,7 @@ module ArchitectureHardeningRuntime
       -> {
         render({
           'images' => {
-            'postgres' => { 'tag' => 18.8, 'digest' => '' },
+            'postgres' => { 'tag' => 19.1, 'digest' => '' },
             'redis' => { 'tag' => 20261130, 'digest' => '' },
             'clickhouse' => { 'tag' => 0, 'digest' => '' }
           }
@@ -2533,7 +2533,7 @@ module ArchitectureHardeningRuntime
     r15_pg_img = find_dep(r15_num_tag_docs, 'postgres-db').dig('spec', 'template', 'spec', 'containers', 0, 'image')
     r15_rd_img = find_dep(r15_num_tag_docs, 'redis').dig('spec', 'template', 'spec', 'containers', 0, 'image')
     r15_ch_tag = r15_num_tag_docs.find { |d| d['kind'] == 'ClickHouseCluster' }.dig('spec', 'containerTemplate', 'image', 'tag')
-    raise "R15 Bug #3: numeric image tags failed to render cleanly: pg=#{r15_pg_img}, redis=#{r15_rd_img}, ch=#{r15_ch_tag}" unless r15_pg_img.end_with?(':18.8') &&
+    raise "R15 Bug #3: numeric image tags failed to render cleanly: pg=#{r15_pg_img}, redis=#{r15_rd_img}, ch=#{r15_ch_tag}" unless r15_pg_img.end_with?(':19.1') &&
       r15_rd_img.end_with?(':20261130') &&
       r15_ch_tag == '0'
 

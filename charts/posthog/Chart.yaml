@@ -29,7 +29,7 @@ annotations:
       url: https://github.com/PostHog/posthog/blob/master/LICENSE
   artifacthub.io/changes: |
     - kind: changed
-      description: Upgrade bundled PostgreSQL from 18.7 to official 19.0 (inheriting the official image's versioned PGDATA=/var/lib/postgresql/19/docker). Existing 1.0.0 installations using bundled postgres-db must migrate PostgreSQL 18 data via pg_upgrade or pg_dumpall/restore (all databases) before upgrading, or pin images.postgres.{tag,digest} back to 18.7.
+      description: Use official PostgreSQL 19.0 (inheriting the official image's versioned PGDATA=/var/lib/postgresql/19/docker) for bundled postgres-db.
   # Generated from values.yaml by scripts/update-posthog-images.rb.
   artifacthub.io/images: |
     - name: posthog
