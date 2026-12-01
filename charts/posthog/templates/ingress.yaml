@@ -1,0 +1,77 @@
+{{- include "posthog.validate" . -}}
+{{- $ingress := .Values.ingress | default dict -}}
+{{- if ($ingress.enabled | default false) }}
+{{- $siteHost := lower (include "posthog.urlHostNoPort" (urlParse (include "posthog.siteUrl" .)).host) }}
+{{- $siteHostIsIp := eq (include "posthog.isIpHost" $siteHost) "true" }}
+{{- $host := lower (default (ternary "" $siteHost $siteHostIsIp) (trim (toString ($ingress.host | default "")))) }}
+{{- $className := trim (toString ($ingress.className | default "")) }}
+{{- $tlsSecretName := trim (toString ($ingress.tlsSecretName | default "")) }}
+{{- $ingAnn := include "posthog.compactDict" $ingress.annotations | fromJson }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name | quote }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "caddy-proxy") | nindent 4 }}
+  {{- with $ingAnn }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with $tlsSecretName }}
+  tls:
+    - secretName: {{ . | quote }}
+      {{- if $host }}
+      hosts: [{{ $host | quote }}]
+      {{- end }}
+  {{- end }}
+  rules:
+    {{- if $host }}
+    - host: {{ $host | quote }}
+      http:
+    {{- else }}
+    - http:
+    {{- end }}
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: caddy-proxy
+                port: {number: 80}
+{{- if and (dig "warehouseHttp" "enabled" false $ingress) (eq (include "posthog.localWarehouseHttpRedirect" .) "true") }}
+{{- $whAnn := include "posthog.compactDict" $ingress.warehouseHttp.annotations | fromJson }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}-warehouse-http
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "warehouse-http") | nindent 4 }}
+  {{- with $whAnn }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  rules:
+    {{- if $host }}
+    - host: {{ $host | quote }}
+      http:
+    {{- else }}
+    - http:
+    {{- end }}
+        paths:
+          - path: /data-warehouse
+            pathType: Prefix
+            backend:
+              service:
+                name: caddy-proxy
+                port: {number: 8081}
+{{- end }}
+{{- end }}

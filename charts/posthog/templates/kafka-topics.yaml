@@ -1,0 +1,24 @@
+{{- include "posthog.validate" . -}}
+{{- range $topic := (include "posthog.kafkaTopics" . | fromJsonArray) }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: {{ $topic.resourceName | quote }}
+  labels:
+    app.kubernetes.io/name: posthog
+    app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+    strimzi.io/cluster: {{ $.Release.Name | quote }}
+  {{- if ternary true $.Values.kafka.keepTopics (kindIs "invalid" $.Values.kafka.keepTopics) }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  topicName: {{ $topic.name | quote }}
+  partitions: {{ int $topic.partitions }}
+  replicas: {{ int ($.Values.kafka.replicationFactor | default 1) }}
+  {{- with $topic.config }}
+  config:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

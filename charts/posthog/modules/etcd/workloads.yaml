@@ -1,0 +1,49 @@
+etcd:
+  dataService: etcd
+  strategy: {type: Recreate}
+  image: etcd
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  command: [/usr/local/bin/etcd]
+  ports:
+    - 2379
+  metrics: {port: 2379, path: /metrics}
+  env:
+    ETCD_ADVERTISE_CLIENT_URLS: http://etcd:2379
+    ETCD_AUTO_COMPACTION_MODE: periodic
+    ETCD_AUTO_COMPACTION_RETENTION: 1h
+    ETCD_DATA_DIR: /etcd-data
+    ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379
+    ETCD_NAME: etcd0
+    ETCD_QUOTA_BACKEND_BYTES: '1610612736'
+  dataMounts:
+    - mountPath: /etcd-data
+      subPath: ''
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    fsGroupChangePolicy: OnRootMismatch
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  startupProbe:
+    httpGet: {path: /readyz, port: 2379}
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 30
+  # Failure budgets exceed etcd-defrag's 60s --command-timeout so online BoltDB defrag never trips probes.
+  readinessProbe:
+    httpGet: {path: /readyz, port: 2379}
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 7
+  livenessProbe:
+    httpGet: {path: /livez, port: 2379}
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 6

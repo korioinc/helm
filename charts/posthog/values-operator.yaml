@@ -1,0 +1,24 @@
+# Apply to oci://ghcr.io/clickhouse/clickhouse-operator-helm version 0.0.7.
+# Change watchNamespaces together with the PostHog release namespace.
+controller:
+  watchNamespaces: [tools-posthog]
+  pdbManagement:
+    enabled: true
+manager:
+  replicas: 1
+  nodeSelector:
+    kubernetes.io/os: linux
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+crd:
+  enabled: true
+  keep: true
+certManager:
+  enabled: true
+webhook:
+  enabled: true
+prometheus:
+  enabled: false
+networkPolicy:
+  enabled: false

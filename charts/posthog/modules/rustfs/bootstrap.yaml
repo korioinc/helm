@@ -1,0 +1,14 @@
+rustfs-init:
+  image: posthog
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534}
+  command: [python, /opt/posthog/init-buckets.py]
+  env:
+    OBJECT_STORAGE_ENDPOINT: http://rustfs-storage:19000
+    OBJECT_STORAGE_ACCESS_KEY_ID: '@RUSTFS_ACCESS_KEY@'
+  secretEnv:
+    OBJECT_STORAGE_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+  configFiles:
+  - {key: rustfs--init-buckets.py, mountPath: /opt/posthog/init-buckets.py}
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}

@@ -1,0 +1,209 @@
+# Large production site overlay (dedicated ClickHouse/Kafka node pools, JBOD, 3x2 ClickHouse).
+# Adjust nodeSelector/tolerations labels and taints to match your cluster's node pools.
+# Note: bundled data services (postgres-db, redis, valkey, etcd, temporal, and rustfs-storage) run single-instance with Recreate.
+# For large production HA and connection pooling, prefer managed/external HA PostgreSQL (with PgBouncer),
+# Redis, and S3 object storage (see README.md "External / Managed Data Stores").
+workloads:
+  caddy-proxy:
+    replicas: 3
+    topologySpreadConstraints: &zone-spread
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+    resources:
+      requests: {cpu: 500m, memory: 512Mi}
+      limits: {memory: 2Gi}
+  web:
+    replicas: 4
+    topologySpreadConstraints: *zone-spread
+    resources:
+      requests: {cpu: "1", memory: 4Gi}
+      limits: {memory: 8Gi}
+  capture:
+    replicas: 6
+    topologySpreadConstraints: *zone-spread
+  capture-logs:
+    replicas: 2
+  replay-capture:
+    replicas: 3
+  feature-flags:
+    replicas: 4
+    topologySpreadConstraints: *zone-spread
+  hypercache-server:
+    replicas: 3
+  plugins:
+    replicas: 3
+  recording-api:
+    replicas: 2
+  cymbal:
+    replicas: 2
+  cymbal-resolution:
+    replicas: 2
+  property-defs-rs:
+    replicas: 2
+  celery-worker:
+    replicas: 3
+  temporal-django-worker:
+    replicas: 2
+  personhog-router:
+    replicas: 3
+    topologySpreadConstraints: *zone-spread
+  personhog-router-leader:
+    replicas: 2
+  personhog-identity:
+    replicas: 2
+  personhog-replica:
+    replicas: 2
+  # Active + hot-standby pair with default 1-partition personhog_updates topic (increase partitions at install time for parallel writes).
+  personhog-writer:
+    replicas: 2
+  ingestion-general:
+    replicas: 4
+  ingestion-logs:
+    replicas: 2
+  ingestion-sessionreplay:
+    replicas: 3
+  postgres-db:
+    resources:
+      requests: {cpu: "4", memory: 8Gi}
+      limits: {memory: 16Gi}
+  redis:
+    resources:
+      requests: {cpu: 500m, memory: 4Gi}
+      limits: {memory: 8Gi}
+  valkey:
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 4Gi}
+  etcd:
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 4Gi}
+  rustfs-storage:
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+      limits: {memory: 8Gi}
+  temporal:
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+      limits: {memory: 4Gi}
+
+postgres:
+  maxConnections: 2000
+
+temporal:
+  defaultNamespaceRetention: 168h
+
+etcd:
+  defrag:
+    enabled: true
+
+persistence:
+  postgres-db: {size: 100Gi}
+  redis: {size: 20Gi}
+  rustfs-storage: {size: 500Gi}
+
+kafka:
+  controllers:
+    replicas: 3
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+      limits: {memory: 2Gi}
+    storage: {size: 10Gi}
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+  brokers:
+    replicas: 5
+    # Optional dedicated Kafka node pool pinning (uncomment if your cluster has workload.pool=kafka nodes):
+    # nodeSelector:
+    #   kubernetes.io/os: linux
+    #   workload.pool: kafka
+    # tolerations:
+    #   - key: workload.pool
+    #     operator: Equal
+    #     value: kafka
+    #     effect: NoSchedule
+    jvmOptions:
+      -Xms: 4g
+      -Xmx: 4g
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+    resources:
+      requests: {cpu: "2", memory: 8Gi}
+      limits: {memory: 12Gi}
+    storage:
+      size: 250Gi
+      extraVolumes:
+        - {id: 1, size: 250Gi}
+  replicationFactor: 3
+  minInSyncReplicas: 2
+  defaultPartitions: 6
+  # For multi-AZ clusters where all Kafka pool nodes carry topology.kubernetes.io/zone, uncomment:
+  # rack:
+  #   topologyKey: topology.kubernetes.io/zone
+  topicPartitions:
+    clickhouse_events_json: 24
+    events_plugin_ingestion: 12
+    session_recording_snapshot_item_events: 12
+    logs_ingestion: 12
+    clickhouse_logs: 12
+  topicConfigs:
+    session_recording_snapshot_item_events:
+      retention.ms: 86400000 # 24h for high-volume replay snapshots
+    logs_ingestion:
+      retention.ms: 86400000 # 24h for high-volume OTLP logs
+    events_dead_letter_queue:
+      retention.ms: 1209600000 # 14d for DLQ inspection
+  config:
+    log.retention.ms: 604800000 # 7d
+    log.retention.bytes: 1073741824 # 1GiB per partition (fits safely within 500Gi JBOD per broker)
+    compression.type: lz4
+  cruiseControl:
+    enabled: true
+    autoRebalance: true
+    brokerCapacity:
+      cpu: "4"
+      inboundNetwork: 200MiB/s
+      outboundNetwork: 200MiB/s
+
+clickhouse:
+  shards: 3
+  replicas: 2
+  # Optional dedicated ClickHouse node pool pinning (uncomment if your cluster has workload.pool=clickhouse nodes):
+  # nodeSelector:
+  #   kubernetes.io/os: linux
+  #   workload.pool: clickhouse
+  # tolerations:
+  #   - key: workload.pool
+  #     operator: Equal
+  #     value: clickhouse
+  #     effect: NoSchedule
+  # Hard podAntiAffinity across all ClickHouse Pods (requires >= 6 nodes for 3x2; set '' on fewer nodes).
+  nodeHostnameKey: kubernetes.io/hostname
+  # For multi-AZ clusters where all ClickHouse pool nodes carry topology.kubernetes.io/zone, uncomment:
+  # topologyZoneKey: topology.kubernetes.io/zone
+  podDisruptionBudget:
+    minAvailable: 1
+  resources:
+    requests: {cpu: "8", memory: 32Gi}
+    limits: {memory: 64Gi} # Auto-scales max_memory_usage (~38.4Gi), external spill (~19.2Gi), mark_cache (8Gi)
+  storage: {size: 1Ti}
+  settings:
+    backgroundPoolSize: 16
+    maxConcurrentQueries: 400
+    maxBytesToMergeAtMaxSpaceInPool: 34359738368 # 32GiB for high-volume ClickHouse partitions
+
+keeper:
+  replicas: 3
+  # Hard podAntiAffinity across Keeper Pods (requires >= 3 nodes; set '' on fewer nodes).
+  nodeHostnameKey: kubernetes.io/hostname
+  # For multi-AZ clusters where all Keeper nodes carry topology.kubernetes.io/zone, uncomment:
+  # topologyZoneKey: topology.kubernetes.io/zone
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 4Gi}
+  storage: {size: 20Gi}

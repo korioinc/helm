@@ -1,0 +1,154 @@
+{{- include "posthog.validate" . -}}
+{{- $allWorkloads := include "posthog.moduleMaps" (dict "root" . "file" "workloads.yaml") | fromJson -}}
+{{- range $name, $defaults := $allWorkloads }}
+{{- if ne (include "posthog.workloadEnabled" (dict "root" $ "workload" $defaults)) "true" }}{{ continue }}{{ end }}
+{{- $w := include "posthog.workload" (dict "root" $ "name" $name "defaults" $defaults) | fromJson }}
+{{- $isDataService := not (empty $defaults.dataService) }}
+{{- $isApp := not $isDataService }}
+{{- if and $isApp $w.dataMounts }}{{ fail (printf "Application %s declares a shared PVC; keep persistent services in their own data-service module" $name) }}{{ end }}
+{{- $hpa := $w.autoscaling | default dict }}
+{{- $hpaEnabled := $hpa.enabled | default false }}
+{{- $hpaExternal := $hpa.managedExternally | default false }}
+{{- if and $isDataService (or $hpaEnabled $hpaExternal) }}{{ fail (printf "workloads.%s.autoscaling is not supported (bundled data services run as a single instance)" $name) }}{{ end }}
+{{- $replicas := ternary 1 $w.replicas (kindIs "invalid" $w.replicas) }}
+{{- if and $isDataService (gt (int $replicas) 1) }}{{ fail (printf "workloads.%s.replicas must be 1 (or 0 to pause; bundled data services run as a single instance)" $name) }}{{ end }}
+{{- $defaultStrategy := ternary "Recreate" "RollingUpdate" (or $isDataService (eq (dig "strategy" "type" "" $defaults) "Recreate")) }}
+{{- $strategyType := default $defaultStrategy (trim (toString (dig "strategy" "type" "" $w))) }}
+{{- if and $isDataService (ne $strategyType "Recreate") }}{{ fail (printf "workloads.%s.strategy.type must be Recreate (bundled data services require single-instance Recreate rollouts)" $name) }}{{ end }}
+{{- if and $hpaEnabled $hpaExternal }}{{ fail (printf "workloads.%s.autoscaling.enabled and managedExternally cannot both be true" $name) }}{{ end }}
+{{- $minReplicas := int $replicas }}
+{{- $cpuTarget := $hpa.targetCPUUtilizationPercentage }}
+{{- $memTarget := $hpa.targetMemoryUtilizationPercentage }}
+{{- $customMetrics := $hpa.metrics | default list }}
+{{- if $hpaEnabled }}
+{{- if and (kindIs "invalid" $cpuTarget) (kindIs "invalid" $memTarget) (empty $customMetrics) }}{{ $cpuTarget = 80 }}{{ end }}
+{{- $hasScaleToZeroMetric := false }}
+{{- range $customMetrics }}
+{{- if and (kindIs "map" .) (has (lower (trim (toString (index . "type" | default "")))) (list "object" "external")) }}{{- $hasScaleToZeroMetric = true -}}{{- end }}
+{{- end }}
+{{- if not (kindIs "invalid" $hpa.minReplicas) }}
+{{- $minReplicas = int $hpa.minReplicas }}
+{{- if and (eq $minReplicas 0) (not $hasScaleToZeroMetric) }}{{ fail (printf "workloads.%s.autoscaling.minReplicas=0 requires at least one Object or External metric (Resource, ContainerResource, and Pods metrics cannot scale from zero)" $name) }}{{- end }}
+{{- else if not $hasScaleToZeroMetric }}
+{{- $minReplicas = int (max 1 (int $replicas)) }}
+{{- end }}
+{{- end }}
+{{- $strategy := dict "type" $strategyType }}
+{{- if eq $strategyType "RollingUpdate" }}
+{{- $ru := dict "maxSurge" 1 "maxUnavailable" 0 }}
+{{- range $k, $v := (dig "strategy" "rollingUpdate" (dict) $w) }}{{- $_ := set $ru $k $v -}}{{- end }}
+{{- $_ := set $strategy "rollingUpdate" $ru }}
+{{- end }}
+{{- $ov := index ($.Values.workloads | default dict) $name | default dict }}
+{{- $depAnn := include "posthog.mergeDict" (dict "base" ($.Values.deploymentAnnotations | default dict) "override" ($ov.deploymentAnnotations | default dict)) | fromJson }}
+{{- $revLimit := $.Values.revisionHistoryLimit }}
+{{- if hasKey $ov "revisionHistoryLimit" }}{{- $revLimit = index $ov "revisionHistoryLimit" -}}{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "posthog.name" (dict "root" $ "component" $name) }}
+  labels:
+    {{- include "posthog.labels" (dict "root" $ "component" $name) | nindent 4 }}
+    {{- if $isApp }}
+    posthog.com/application: {{ $w.waitForBootstrap | default false | quote }}
+    {{- end }}
+  {{- with $depAnn }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if and (not $hpaEnabled) (not $hpaExternal) }}
+  replicas: {{ int $replicas }}
+  {{- end }}
+  {{- if not (kindIs "invalid" $revLimit) }}
+  revisionHistoryLimit: {{ int $revLimit }}
+  {{- end }}
+  {{- if or ($w.waitForBootstrap | default false) (hasKey $w "progressDeadlineSeconds") }}
+  progressDeadlineSeconds: {{ int (default (add (int ($.Values.migration.timeoutSeconds | default 4800)) 600) $w.progressDeadlineSeconds) }}
+  {{- end }}
+  {{- with $w.minReadySeconds }}
+  minReadySeconds: {{ int . }}
+  {{- end }}
+  strategy:
+    {{- $strategy | toYaml | nindent 4 }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+      app.kubernetes.io/component: {{ $name }}
+  template:
+    {{- include "posthog.workloadPodTemplate" (dict "root" $ "name" $name "workload" $w "application" $isApp) | nindent 4 }}
+{{- if $hpaEnabled }}
+{{- if kindIs "invalid" $hpa.maxReplicas }}{{ fail (printf "workloads.%s.autoscaling.maxReplicas is required when autoscaling.enabled=true" $name) }}{{- end }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "posthog.name" (dict "root" $ "component" $name) }}
+  labels:
+    {{- include "posthog.labels" (dict "root" $ "component" $name) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "posthog.name" (dict "root" $ "component" $name) }}
+  minReplicas: {{ $minReplicas }}
+  maxReplicas: {{ int $hpa.maxReplicas }}
+  metrics:
+    {{- if not (kindIs "invalid" $cpuTarget) }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ int $cpuTarget }}
+    {{- end }}
+    {{- if not (kindIs "invalid" $memTarget) }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ int $memTarget }}
+    {{- end }}
+    {{- range $customMetrics }}
+    - {{ . | toJson }}
+    {{- end }}
+  {{- with $hpa.behavior }}
+  behavior:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- $pdb := $w.podDisruptionBudget | default dict }}
+{{- $pdbClean := include "posthog.trimDict" $pdb | fromJson }}
+{{- $hasMinAvail := hasKey $pdbClean "minAvailable" }}
+{{- $hasMaxUnavail := hasKey $pdbClean "maxUnavailable" }}
+{{- $pdbExplicitConfig := or $hasMinAvail $hasMaxUnavail }}
+{{- $defaultPdbEnabled := or (and (not $hpaEnabled) (gt (int $replicas) 1)) (and $hpaEnabled (gt $minReplicas 1)) $pdbExplicitConfig }}
+{{- $pdbEnabled := ternary $pdb.enabled $defaultPdbEnabled (hasKey $pdb "enabled") }}
+{{- if $pdbEnabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "posthog.name" (dict "root" $ "component" $name) }}
+  labels:
+    {{- include "posthog.labels" (dict "root" $ "component" $name) | nindent 4 }}
+spec:
+  {{- if $hasMinAvail }}
+  minAvailable: {{ index $pdbClean "minAvailable" | toJson }}
+  {{- end }}
+  {{- if $hasMaxUnavail }}
+  maxUnavailable: {{ index $pdbClean "maxUnavailable" | toJson }}
+  {{- end }}
+  {{- if and (not $hasMinAvail) (not $hasMaxUnavail) }}
+  maxUnavailable: 1
+  {{- end }}
+  unhealthyPodEvictionPolicy: {{ default "AlwaysAllow" ($pdbClean.unhealthyPodEvictionPolicy | default "") | quote }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+      app.kubernetes.io/component: {{ $name }}
+{{- end }}
+{{ include "posthog.workloadService" (dict "root" $ "name" $name "workload" $w "application" $isApp) }}
+{{- end }}

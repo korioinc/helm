@@ -1,0 +1,375 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "definitions": {
+    "nullableNonEmptyStringMap": {
+      "type": ["object", "null"],
+      "additionalProperties": { "anyOf": [{ "type": "string", "pattern": "\\S" }, { "type": "null" }] }
+    },
+    "nullableEnvValues": {
+      "type": ["object", "null"],
+      "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+    },
+    "optionalStringArray": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "nullablePositiveDays": {
+      "anyOf": [
+        { "type": "integer", "minimum": 1 },
+        { "type": "string", "pattern": "^\\s*(0*[1-9][0-9]*)?\\s*$" },
+        { "type": "null" }
+      ]
+    },
+    "image": {
+      "type": ["object", "null"],
+      "properties": {
+        "repository": { "type": ["string", "null"] },
+        "tag": { "type": ["string", "number", "null"] },
+        "digest": { "type": ["string", "null"] }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "required": ["size"],
+      "properties": {
+        "storageClass": { "type": ["string", "null"] },
+        "size": { "type": "string", "minLength": 1 }
+      }
+    },
+    "featureToggle": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "kafkaPool": {
+      "type": "object",
+      "required": ["storage"],
+      "properties": {
+        "replicas": { "type": ["integer", "null"], "minimum": 1 },
+        "storage": { "$ref": "#/definitions/storage" }
+      }
+    }
+  },
+  "properties": {
+    "image": { "$ref": "#/definitions/image" },
+    "images": { "type": "object", "additionalProperties": { "$ref": "#/definitions/image" } },
+    "imagePullPolicy": { "type": "string", "minLength": 1 },
+    "clusterDomain": { "type": "string", "minLength": 1 },
+    "siteUrl": { "type": "string" },
+    "gitops": { "type": ["object", "null"], "properties": { "requireExternalSecrets": { "type": ["boolean", "null"] } } },
+    "security": { "type": ["object", "null"], "properties": { "omitFixedUidGid": { "type": ["boolean", "null"] } } },
+    "features": {
+      "type": "object",
+      "required": ["sessionReplay", "errorTracking", "logsMetricsTraces", "aiEvents", "dataWarehouse", "livestream", "browserless"],
+      "properties": {
+        "sessionReplay": { "$ref": "#/definitions/featureToggle" },
+        "errorTracking": { "$ref": "#/definitions/featureToggle" },
+        "logsMetricsTraces": { "$ref": "#/definitions/featureToggle" },
+        "aiEvents": { "$ref": "#/definitions/featureToggle" },
+        "dataWarehouse": { "$ref": "#/definitions/featureToggle" },
+        "livestream": { "$ref": "#/definitions/featureToggle" },
+        "browserless": { "$ref": "#/definitions/featureToggle" }
+      }
+    },
+    "revisionHistoryLimit": { "type": ["integer", "null"], "minimum": 0 },
+    "ingress": {
+      "type": ["object", "null"],
+      "properties": {
+        "enabled": { "type": ["boolean", "null"] },
+        "warehouseHttp": {
+          "type": ["object", "null"],
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
+        }
+      }
+    },
+    "httpRoute": {
+      "type": ["object", "null"],
+      "properties": {
+        "enabled": { "type": ["boolean", "null"] },
+        "warehouseHttpRedirect": {
+          "type": ["object", "null"],
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
+        }
+      }
+    },
+    "caddy-proxy": {
+      "type": ["object", "null"],
+      "properties": {
+        "trustedProxyCIDRs": {
+          "type": ["array", "null"],
+          "items": { "type": "string", "pattern": "^(\\{\\$[A-Za-z0-9_]+(:[A-Za-z0-9_.:/-]+)?\\}|[A-Za-z0-9_.:/-]+)$" }
+        },
+        "service": {
+          "type": ["object", "null"],
+          "properties": {
+            "type": { "type": ["string", "null"] },
+            "externalTrafficPolicy": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "django": {
+      "type": "object",
+      "required": ["proxyTrust"],
+      "properties": {
+        "proxyTrust": {
+          "type": "object",
+          "required": ["mode"],
+          "properties": {
+            "mode": { "enum": ["release", "explicit"] },
+            "trustedIPs": { "$ref": "#/definitions/optionalStringArray" }
+          }
+        }
+      }
+    },
+    "warehouse": {
+      "type": ["object", "null"],
+      "properties": {
+        "env": { "$ref": "#/definitions/nullableEnvValues" },
+        "secretEnv": { "$ref": "#/definitions/nullableNonEmptyStringMap" }
+      }
+    },
+    "migration": {
+      "type": "object",
+      "properties": {
+        "env": { "$ref": "#/definitions/nullableEnvValues" },
+        "secretEnv": { "$ref": "#/definitions/nullableNonEmptyStringMap" },
+        "timeoutSeconds": { "type": ["integer", "null"], "minimum": 1 },
+        "backoffLimit": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "maxConnections": { "type": ["integer", "null"], "minimum": 1 },
+        "config": { "$ref": "#/definitions/nullableEnvValues" },
+        "external": {
+          "type": ["object", "null"],
+          "properties": {
+            "tls": { "type": ["boolean", "null"] },
+            "tlsDisableHostVerification": { "type": ["boolean", "null"] },
+            "tlsServerName": { "type": ["string", "null"] },
+            "tlsCaFile": { "type": ["string", "null"] },
+            "caBundleConfigMap": { "type": ["string", "null"] },
+            "caBundleSecret": { "type": ["string", "null"] },
+            "caBundleKey": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "redis": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "external": {
+          "type": ["object", "null"],
+          "properties": { "tls": { "type": ["boolean", "null"] } }
+        }
+      }
+    },
+    "valkey": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "external": {
+          "type": ["object", "null"],
+          "properties": { "tls": { "type": ["boolean", "null"] } }
+        }
+      }
+    },
+    "etcd": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "defrag": {
+          "type": ["object", "null"],
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "suspend": { "type": ["boolean", "null"] }
+          }
+        },
+        "external": {
+          "type": ["object", "null"],
+          "properties": { "endpoints": { "$ref": "#/definitions/optionalStringArray" } }
+        }
+      }
+    },
+    "temporal": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "defaultNamespaceRetention": { "type": ["string", "null"] },
+        "schedules": {
+          "type": ["object", "null"],
+          "properties": {
+            "mode": { "enum": ["self-hosted", "all", "disabled", "", null] },
+            "retryNonce": { "type": ["string", "integer", "null"] },
+            "serviceAccountName": { "type": ["string", "null"] },
+            "env": { "$ref": "#/definitions/nullableEnvValues" },
+            "secretEnv": { "$ref": "#/definitions/nullableNonEmptyStringMap" }
+          }
+        },
+        "external": {
+          "type": ["object", "null"],
+          "properties": {
+            "host": { "type": ["string", "null"] },
+            "port": { "type": ["integer", "string", "null"] },
+            "namespace": { "type": ["string", "null"] },
+            "tls": { "type": ["boolean", "null"] },
+            "existingSecret": { "type": ["string", "null"] },
+            "clientRootCaSecretKey": { "type": ["string", "null"] },
+            "clientCertSecretKey": { "type": ["string", "null"] },
+            "clientKeySecretKey": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "rustfs": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "console": {
+          "type": ["object", "null"],
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
+        },
+        "external": {
+          "type": ["object", "null"],
+          "properties": {
+            "forcePathStyle": { "type": ["boolean", "null"] },
+            "useWorkloadIdentity": { "type": ["boolean", "null"] }
+          }
+        },
+        "lifecycle": {
+          "type": ["object", "null"],
+          "properties": {
+            "abortIncompleteMultipartUploadDays": { "$ref": "#/definitions/nullablePositiveDays" },
+            "dataWarehouseExtractExpirationDays": { "$ref": "#/definitions/nullablePositiveDays" },
+            "expirationDays": {
+              "type": ["object", "null"],
+              "additionalProperties": { "$ref": "#/definitions/nullablePositiveDays" }
+            },
+            "retryNonce": { "type": ["string", "integer", "null"] }
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "required": ["serviceMonitor"],
+      "properties": {
+        "exporters": {
+          "type": ["object", "null"],
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
+        },
+        "serviceMonitor": {
+          "type": "object",
+          "required": ["enabled"],
+          "properties": { "enabled": { "type": "boolean" } }
+        }
+      }
+    },
+    "persistence": {
+      "type": ["object", "null"],
+      "additionalProperties": { "type": ["object", "null"] }
+    },
+    "workloads": {
+      "type": ["object", "null"],
+      "additionalProperties": {
+        "type": ["object", "null"],
+        "properties": {
+          "replicas": { "type": ["integer", "null"], "minimum": 0 },
+          "strategy": {
+            "type": ["object", "null"],
+            "properties": { "type": { "type": ["string", "null"] } }
+          },
+          "env": { "$ref": "#/definitions/nullableEnvValues" },
+          "secretEnv": { "$ref": "#/definitions/nullableNonEmptyStringMap" },
+          "podDisruptionBudget": {
+            "type": ["object", "null"],
+            "properties": { "enabled": { "type": ["boolean", "null"] } }
+          },
+          "autoscaling": {
+            "type": ["object", "null"],
+            "properties": {
+              "enabled": { "type": ["boolean", "null"] },
+              "managedExternally": { "type": ["boolean", "null"] },
+              "minReplicas": { "type": ["integer", "null"], "minimum": 0 },
+              "maxReplicas": { "type": ["integer", "null"], "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "clickhouse": {
+      "type": "object",
+      "required": ["storage", "settings"],
+      "properties": {
+        "shards": { "type": ["integer", "null"], "minimum": 1 },
+        "replicas": { "type": ["integer", "null"], "minimum": 1 },
+        "syncReplicatedSchema": { "type": ["boolean", "null"] },
+        "enableDatabaseSync": { "type": ["boolean", "null"] },
+        "deltaKernelEnabled": { "type": ["boolean", "null"] },
+        "env": { "$ref": "#/definitions/nullableEnvValues" },
+        "secretEnv": { "$ref": "#/definitions/nullableNonEmptyStringMap" },
+        "storage": { "$ref": "#/definitions/storage" },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "s3UseEnvironmentCredentials": { "type": ["boolean", "null"] }
+          }
+        }
+      }
+    },
+    "keeper": {
+      "type": "object",
+      "required": ["storage"],
+      "properties": {
+        "replicas": { "type": ["integer", "null"], "minimum": 1 },
+        "storage": { "$ref": "#/definitions/storage" }
+      }
+    },
+    "kafka": {
+      "type": "object",
+      "required": ["version", "metadataVersion", "controllers", "brokers"],
+      "properties": {
+        "version": { "type": "string", "minLength": 1 },
+        "metadataVersion": { "type": "string", "minLength": 1 },
+        "keepTopics": { "type": ["boolean", "null"] },
+        "defaultPartitions": { "type": ["integer", "null"], "minimum": 1 },
+        "topicPartitions": { "type": ["object", "null"], "additionalProperties": { "type": ["integer", "null"], "minimum": 1 } },
+        "topicConfig": { "$ref": "#/definitions/nullableEnvValues" },
+        "topicConfigs": { "type": ["object", "null"], "additionalProperties": { "$ref": "#/definitions/nullableEnvValues" } },
+        "replicationFactor": { "type": ["integer", "null"], "minimum": 1 },
+        "minInSyncReplicas": { "type": ["integer", "null"], "minimum": 1 },
+        "config": { "$ref": "#/definitions/nullableEnvValues" },
+        "controllers": { "$ref": "#/definitions/kafkaPool" },
+        "brokers": { "$ref": "#/definitions/kafkaPool" },
+        "cruiseControl": {
+          "type": ["object", "null"],
+          "properties": {
+            "enabled": { "type": ["boolean", "null"] },
+            "autoRebalance": { "type": ["boolean", "null"] },
+            "skipHardGoalCheck": { "type": ["boolean", "null"] }
+          }
+        },
+        "exporter": {
+          "type": ["object", "null"],
+          "properties": { "enabled": { "type": ["boolean", "null"] } }
+        }
+      }
+    }
+  },
+  "required": [
+    "image", "images", "imagePullPolicy", "clusterDomain",
+    "features", "django", "migration", "postgres", "redis", "valkey",
+    "etcd", "temporal", "rustfs", "metrics", "clickhouse", "keeper", "kafka"
+  ]
+}

@@ -1,0 +1,16 @@
+{{- $prefix := include "bark.urlPrefix" . -}}
+{{- if .Values.ingress.enabled }}
+{{- $scheme := ternary "https" "http" (ne .Values.ingress.tlsSecretName "") }}
+Bark server URL: {{ $scheme }}://{{ .Values.ingress.host }}{{ $prefix }}
+
+Verify the server:
+  curl {{ $scheme }}://{{ .Values.ingress.host }}{{ $prefix }}/ping
+
+Add this server URL in the Bark iOS app to register your device.
+{{- else }}
+Forward the Service locally to test Bark:
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "bark.fullname" . }} 8080:{{ .Values.service.port }}
+
+Verify the server:
+  curl http://127.0.0.1:8080{{ $prefix }}/ping
+{{- end }}

@@ -1,0 +1,31 @@
+# Small / development site overlay.
+# Supply siteUrl, ingress, storageClass, and credentials in your site values first.
+kafka:
+  controllers:
+    replicas: 1
+  brokers:
+    replicas: 1
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 2Gi}
+    storage: {size: 20Gi}
+  replicationFactor: 1
+  minInSyncReplicas: 1
+  defaultPartitions: 1
+  config:
+    log.segment.bytes: 67108864 # 64MiB active segment bound so per-partition (retention + active) disk usage fits safely in 20Gi PVC
+    log.retention.bytes: 67108864
+
+clickhouse:
+  shards: 1
+  replicas: 1
+  resources:
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {memory: 4Gi}
+  storage: {size: 50Gi}
+  settings:
+    backgroundPoolSize: 4
+    maxBytesToMergeAtMaxSpaceInPool: 4294967296 # 4GiB for 50Gi PVC
+
+keeper:
+  replicas: 1

@@ -1,0 +1,12 @@
+{{- include "posthog.validate" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-assets
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "assets") | nindent 4 }}
+data:
+  {{- range $key, $path := (include "posthog.assets" (dict "root" .) | fromJson) }}
+  {{ $key }}: |
+    {{- include "posthog.assetContent" (dict "root" $ "path" $path) | nindent 4 }}
+  {{- end }}

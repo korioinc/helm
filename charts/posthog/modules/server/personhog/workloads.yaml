@@ -1,0 +1,162 @@
+_personhog: &personhog-base
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+  securityContext:
+    readOnlyRootFilesystem: true
+  waitForBootstrap: true
+
+_prestop: &personhog-prestop
+  preStop:
+    sleep:
+      seconds: 5
+
+_pg-tables: &personhog-pg-tables
+  FF_HASH_KEY_OVERRIDE_TABLE: posthog_featureflaghashkeyoverride
+  LIFECYCLE_OP_PERSON_TABLE: lifecycle_op_person
+  LIFECYCLE_OP_TABLE: lifecycle_op
+  PERSON_DISTINCT_ID_TABLE: posthog_persondistinctid
+  PERSON_PUBLISH_OUTBOX_TABLE: person_publish_outbox
+  PERSON_TABLE: posthog_person
+
+personhog-changelog-relay:
+  <<: *personhog-base
+  image: personhog-changelog-relay
+  ports: [9106]
+  metrics: {port: 9106, path: /metrics}
+  env:
+    ETCD_ENDPOINTS: '@ETCD_ENDPOINTS@'
+    ETCD_PREFIX: /personhog/
+    KAFKA_HOSTS: kafka:9092
+    METRICS_PORT: '9106'
+    OUTPUT_KAFKA_HOSTS: kafka:9092
+    RUST_LOG: info
+  httpProbes: {port: 9106}
+personhog-identity:
+  <<: *personhog-base
+  image: personhog-identity
+  ports:
+  - {name: p50055, containerPort: 50055, appProtocol: kubernetes.io/h2c}
+  - 9108
+  metrics: {port: 9108, path: /metrics}
+  env:
+    <<: *personhog-pg-tables
+    ETCD_ENDPOINTS: '@ETCD_ENDPOINTS@'
+    ETCD_PREFIX: /personhog/
+    GRPC_ADDRESS: 0.0.0.0:50055
+    LIFECYCLE_OUTBOX_ENABLED: 'true'
+    METRICS_PORT: '9108'
+    ROUTER_URL: http://personhog-router-leader:50054
+    RUST_LOG: info
+  secretEnv:
+    PRIMARY_DATABASE_URL: DATABASE_URL
+  lifecycle: *personhog-prestop
+  httpProbes: {port: 9108}
+personhog-leader:
+  <<: *personhog-base
+  strategy: {type: Recreate}
+  image: personhog-leader
+  ports:
+  - {name: p50053, containerPort: 50053, appProtocol: kubernetes.io/h2c}
+  - 9102
+  metrics: {port: 9102, path: /metrics}
+  command: [/usr/local/bin/personhog-leader]
+  env:
+    ETCD_ENDPOINTS: '@ETCD_ENDPOINTS@'
+    ETCD_PREFIX: /personhog/
+    FALLBACK_TABLE: posthog_person
+    GRPC_ADDRESS: 0.0.0.0:50053
+    KAFKA_HOSTS: kafka:9092
+    METRICS_PORT: '9102'
+    RUST_LOG: info
+  secretEnv:
+    FALLBACK_DATABASE_URL: DATABASE_URL
+  lifecycle: *personhog-prestop
+  httpProbes: {port: 9102}
+  podIP: true
+  podName: true
+personhog-publisher:
+  <<: *personhog-base
+  image: personhog-publisher
+  ports: [9105]
+  metrics: {port: 9105, path: /metrics}
+  env:
+    <<: *personhog-pg-tables
+    KAFKA_HOSTS: kafka:9092
+    METRICS_PORT: '9105'
+    PERSON_DISTINCT_ID_TOPIC: clickhouse_person_distinct_id
+    RUST_LOG: info
+  secretEnv:
+    PRIMARY_DATABASE_URL: DATABASE_URL
+  httpProbes: {port: 9105}
+personhog-replica:
+  <<: *personhog-base
+  image: personhog-replica
+  ports:
+  - {name: p50051, containerPort: 50051, appProtocol: kubernetes.io/h2c}
+  - 9100
+  metrics: {port: 9100, path: /metrics}
+  env:
+    GRPC_ADDRESS: 0.0.0.0:50051
+    METRICS_PORT: '9100'
+    RUST_LOG: info
+  secretEnv:
+    PRIMARY_DATABASE_URL: DATABASE_URL
+  lifecycle: *personhog-prestop
+  httpProbes: {port: 9100}
+personhog-router:
+  <<: *personhog-base
+  image: personhog-router
+  ports:
+  - {name: p50052, containerPort: 50052, appProtocol: kubernetes.io/h2c}
+  - 9101
+  metrics: {port: 9101, path: /metrics}
+  env:
+    BACKEND_TIMEOUT_MS: '5000'
+    GRPC_ADDRESS: 0.0.0.0:50052
+    METRICS_PORT: '9101'
+    REPLICA_URL: http://personhog-replica:50051
+    RUST_LOG: info
+  lifecycle: *personhog-prestop
+  httpProbes: {port: 9101}
+personhog-router-leader:
+  <<: *personhog-base
+  image: personhog-router
+  ports:
+  - {name: p50054, containerPort: 50054, appProtocol: kubernetes.io/h2c}
+  - 9104
+  metrics: {port: 9104, path: /metrics}
+  env:
+    BACKEND_TIMEOUT_MS: '5000'
+    ETCD_ENDPOINTS: '@ETCD_ENDPOINTS@'
+    ETCD_PREFIX: /personhog/
+    GRPC_ADDRESS: 0.0.0.0:50054
+    IDENTITY_ENABLED: 'true'
+    IDENTITY_URL: http://personhog-identity:50055
+    METRICS_PORT: '9104'
+    REPLICA_URL: http://personhog-replica:50051
+    ROUTER_MODE: leader
+    RUST_LOG: info
+  lifecycle: *personhog-prestop
+  httpProbes: {port: 9104}
+  podName: true
+personhog-writer:
+  <<: *personhog-base
+  image: personhog-writer
+  ports: [9103]
+  metrics: {port: 9103, path: /metrics}
+  env:
+    BUFFER_CAPACITY: '50000'
+    ETCD_ENDPOINTS: '@ETCD_ENDPOINTS@'
+    ETCD_PREFIX: /personhog/
+    FLUSH_BUFFER_SIZE: '1000'
+    FLUSH_INTERVAL_MS: '5000'
+    KAFKA_CONSUMER_GROUP: personhog-writer
+    KAFKA_HOSTS: kafka:9092
+    METRICS_PORT: '9103'
+    PG_TARGET_TABLE: posthog_person
+    RUST_LOG: info
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+  httpProbes: {port: 9103}

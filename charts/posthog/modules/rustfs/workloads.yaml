@@ -1,0 +1,48 @@
+rustfs-storage:
+  dataService: rustfs
+  strategy: {type: Recreate}
+  image: rustfs
+  resources:
+    requests: {cpu: 200m, memory: 512Mi}
+    limits: {memory: 4Gi}
+  ports:
+  - {name: p19000, containerPort: 19000, appProtocol: http}
+  - {name: p9001, containerPort: 9001, appProtocol: http, rustfsConsoleOnly: true}
+  args: [/data]
+  env:
+    RUSTFS_ADDRESS: ':19000'
+    RUSTFS_CONSOLE_ADDRESS: ':9001'
+    RUSTFS_CONSOLE_ENABLE: '@RUSTFS_CONSOLE_ENABLE@'
+    RUSTFS_ACCESS_KEY: '@RUSTFS_ACCESS_KEY@'
+    RUSTFS_SECRET_KEY_FILE: /run/secrets/rustfs/password
+    RUSTFS_REGION: us-east-1
+    RUSTFS_CHECK_UPDATE: 'false'
+    RUSTFS_OBS_LOG_DIRECTORY: ''
+  secretFiles:
+  - {key: OBJECT_STORAGE_SECRET_ACCESS_KEY, mountDir: /run/secrets/rustfs, fileName: password}
+  dataMounts:
+  - {mountPath: /data, subPath: ''}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    fsGroupChangePolicy: OnRootMismatch
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+  startupProbe:
+    httpGet: {path: /health/ready, port: 19000}
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 30
+  readinessProbe:
+    httpGet: {path: /health/ready, port: 19000}
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet: {path: /health/live, port: 19000}
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 4

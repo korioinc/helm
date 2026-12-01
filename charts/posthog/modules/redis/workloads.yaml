@@ -1,0 +1,44 @@
+redis:
+  dataService: redis
+  strategy: {type: Recreate}
+  image: redis
+  resources:
+    requests: {cpu: 100m, memory: 1Gi}
+    limits: {memory: 2Gi}
+  ports:
+  - 6379
+  args:
+  - redis-server
+  - --save
+  - ''
+  - --appendonly
+  - 'yes'
+  - --appendfsync
+  - everysec
+  dataMounts:
+  - mountPath: /data
+    subPath: ''
+  # Official redis alpine entrypoint fixes /data ownership as root then drops to redis via su-exec.
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+      add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+  startupProbe:
+    exec: &redis-probe
+      command:
+      - redis-cli
+      - -e
+      - ping
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
+  readinessProbe:
+    exec: *redis-probe
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    exec: *redis-probe
+    periodSeconds: 20
+    timeoutSeconds: 10
+    failureThreshold: 6

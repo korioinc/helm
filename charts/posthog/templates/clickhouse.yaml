@@ -1,0 +1,279 @@
+{{- include "posthog.validate" . -}}
+{{- $stateSecretName := include "posthog.clickhouseStateSecretName" . -}}
+{{- $keeperClusterName := include "posthog.name" (dict "root" . "component" "clickhouse") -}}
+{{- $shards := int (.Values.clickhouse.shards | default 1) -}}
+{{- $replicas := int (.Values.clickhouse.replicas | default 1) -}}
+{{- $chProm := include "posthog.prometheusConfig" (dict "root" . "extraConfig" (.Values.clickhouse.settings.extraConfig | default dict) "label" "clickhouse.settings.extraConfig.prometheus") | fromJson -}}
+{{- $kpProm := include "posthog.prometheusConfig" (dict "root" . "extraConfig" (.Values.keeper.extraConfig | default dict) "label" "keeper.extraConfig.prometheus") | fromJson -}}
+{{- if empty (trim (toString (.Values.clickhouse.existingStateSecret | default ""))) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $stateSecretName | quote }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "clickhouse-state") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data: {{ include "posthog.clickhouseStateData" . }}
+---
+{{- end }}
+apiVersion: clickhouse.com/v1alpha1
+kind: ClickHouseCluster
+metadata:
+  name: {{ .Release.Name | quote }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "clickhouse") | nindent 4 }}
+spec:
+  shards: {{ $shards }}
+  replicas: {{ $replicas }}
+  clusterDomain: {{ include "posthog.clusterDomain" . | quote }}
+  keeperClusterRef:
+    name: {{ $keeperClusterName }}
+  externalSecret:
+    name: {{ $stateSecretName | quote }}
+    policy: Observe
+  {{- $chLabels := include "posthog.mergeDict" (dict "base" (.Values.clickhouse.podLabels | default dict) "override" (dict "posthog.com/release" .Release.Name "app.kubernetes.io/component" "clickhouse")) | fromJson }}
+  labels:
+    {{- toYaml $chLabels | nindent 4 }}
+  {{- $chAnn := include "posthog.mergeDict" (dict "base" (.Values.podAnnotations | default dict) "override" (.Values.clickhouse.podAnnotations | default dict)) | fromJson }}
+  {{- $_ := set $chAnn "checksum/posthog-assets" (include "posthog.clickhouseServerAssets" . | sha256sum) }}
+  annotations:
+    {{- toYaml $chAnn | nindent 4 }}
+  settings:
+    defaultUserPassword:
+      passwordType: password
+      secret:
+        name: {{ $stateSecretName | quote }}
+        key: management-password
+    enableDatabaseSync: {{ .Values.clickhouse.enableDatabaseSync | default false }}
+    logger:
+      level: information
+      logToFile: false
+    {{- $chExtra := include "posthog.clickhouseExtraConfig" (dict "extraConfig" .Values.clickhouse.settings.extraConfig "prom" $chProm) | fromJson }}
+    {{- with $chExtra }}
+    extraConfig:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- $chExtraUsers := include "posthog.compactDict" .Values.clickhouse.settings.extraUsersConfig | fromJson }}
+    {{- with $chExtraUsers }}
+    extraUsersConfig:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  {{- $chPdb := include "posthog.trimDict" .Values.clickhouse.podDisruptionBudget | fromJson }}
+  {{- with $chPdb }}
+  podDisruptionBudget: {{ . | toJson }}
+  {{- end }}
+  dataVolumeClaimSpec:
+    {{- include "posthog.operatorStorage" .Values.clickhouse.storage | nindent 4 }}
+  podTemplate:
+    {{- with (trim (toString (.Values.clickhouse.serviceAccountName | default ""))) }}
+    serviceAccountName: {{ . | quote }}
+    {{- end }}
+    {{- include "posthog.clickhousePodTemplateBase" (dict "root" . "scope" .Values.clickhouse) | nindent 4 }}
+    volumes:
+      {{- include "posthog.clickhouseServerVolumes" . | nindent 6 }}
+      - {name: posthog-udf, emptyDir: {sizeLimit: 256Mi}}
+      - {name: posthog-idl, emptyDir: {sizeLimit: 16Mi}}
+      - {name: posthog-replica-config, emptyDir: {sizeLimit: 1Mi}}
+      {{- range (.Values.clickhouse.extraVolumes | default list) }}
+      - {{ . | toJson }}
+      {{- end }}
+    initContainers:
+      - name: copy-posthog-assets
+        image: {{ include "posthog.image" (dict "root" . "key" "posthog") | quote }}
+        imagePullPolicy: {{ .Values.imagePullPolicy }}
+        command: [/bin/sh, -ec]
+        env:
+          {{- if gt $shards 1 }}
+          - name: CLICKHOUSE_SHARD_ID
+            valueFrom:
+              fieldRef: {fieldPath: "metadata.labels['clickhouse.com/shard-id']"}
+          {{- end }}
+          - name: CLICKHOUSE_REPLICA_ID
+            valueFrom:
+              fieldRef: {fieldPath: "metadata.labels['clickhouse.com/replica-id']"}
+        args:
+          - |
+            find /udf /idl -mindepth 1 -type d -exec chmod u+w {} +
+            find /udf /idl -mindepth 1 -delete
+            cp -R /code/posthog/user_scripts/. /udf/
+            cp -R /code/posthog/idl/. /idl/
+            find /udf /idl -mindepth 1 ! -type l -exec chmod u+w,a+rX {} +
+            case "$CLICKHOUSE_REPLICA_ID" in
+              ''|*[!0-9]*) echo 'Missing ClickHouse replica identity' >&2; exit 1 ;;
+            esac
+            queue_disabled=1
+            replica_name=$CLICKHOUSE_REPLICA_ID
+            {{- if gt $shards 1 }}
+            case "$CLICKHOUSE_SHARD_ID" in
+              ''|*[!0-9]*) echo 'Missing ClickHouse shard identity' >&2; exit 1 ;;
+            esac
+            if [ "$CLICKHOUSE_SHARD_ID" != 0 ]; then replica_name="s${CLICKHOUSE_SHARD_ID}r${CLICKHOUSE_REPLICA_ID}"; fi
+            {{- end }}
+            if [ "$replica_name" = 0 ]; then queue_disabled=0; fi
+            printf '<clickhouse><posthog_queue_disabled>%s</posthog_queue_disabled><posthog_replica_name>%s</posthog_replica_name></clickhouse>\n' "$queue_disabled" "$replica_name" > /replica-config/replica.xml
+            chmod a+r /replica-config/replica.xml
+        resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
+        securityContext: {{ include "posthog.initSecurityContext" (dict "root" . "base" (dict "runAsNonRoot" true "runAsUser" 65534 "runAsGroup" 65534) "includeSeccomp" true) }}
+        volumeMounts:
+          - {name: posthog-udf, mountPath: /udf}
+          - {name: posthog-idl, mountPath: /idl}
+          - {name: posthog-replica-config, mountPath: /replica-config}
+  containerTemplate:
+    image:
+      {{- include "posthog.operatorImage" .Values.images.clickhouse | nindent 6 }}
+    imagePullPolicy: {{ .Values.imagePullPolicy }}
+    {{- $chResources := include "posthog.cleanResources" (dict "resources" .Values.clickhouse.resources) | fromJson }}
+    {{- with $chResources }}
+    resources: {{ . | toJson }}
+    {{- end }}
+    readinessProbe:
+      exec:
+        command:
+          - /bin/sh
+          - -ec
+          - >-
+            out=$(clickhouse-client --config-file=/etc/clickhouse-client/config.yaml --host 127.0.0.1 --port 9000 --query
+            "SELECT (SELECT count() FROM system.tables WHERE database = 'posthog'), (SELECT count() FROM system.zookeeper WHERE path = '/'),
+            throwIf(EXISTS (SELECT 1 FROM system.asynchronous_loader WHERE status = 'PENDING' OR is_executing = 1), 'ClickHouse async database loading in progress'),
+            throwIf(EXISTS (SELECT 1 FROM system.replicas WHERE database = 'posthog' AND (is_readonly OR is_session_expired)), 'PostHog replica unavailable') SETTINGS log_queries = 0") &&
+            set -- $out &&
+            if [ "$1" = "0" ]; then
+            {{- /* Guard /clickhouse/tables traversal before schema initialization to avoid ZNONODE. */}}
+            clickhouse-client --config-file=/etc/clickhouse-client/config.yaml --host 127.0.0.1 --port 9000 --query
+            "SELECT throwIf((SELECT count() FROM system.zookeeper WHERE path IN (SELECT concat('/clickhouse/tables/', name) FROM system.zookeeper WHERE path IN (SELECT '/clickhouse/tables' FROM system.zookeeper WHERE path IN (SELECT '/clickhouse' FROM system.zookeeper WHERE path = '/' AND name = 'clickhouse') AND name = 'tables'))) >= 5, 'PostHog replica tables not initialized') SETTINGS log_queries = 0" >/dev/null;
+            fi
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    {{- $env := dict "KAFKA_HOSTS" (dict "value" "kafka:9092") }}
+    {{- $s3Keys := list "WAREHOUSE_CLICKHOUSE_S3_ENDPOINT" "WAREHOUSE_CLICKHOUSE_S3_REGION" "WAREHOUSE_CLICKHOUSE_S3_ACCESS_KEY_ID" "WAREHOUSE_CLICKHOUSE_S3_SECRET_ACCESS_KEY" "WAREHOUSE_CLICKHOUSE_S3_SESSION_TOKEN" "AWS_REGION" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "AWS_SESSION_TOKEN" }}
+    {{- $whS3 := include "posthog.clickhouseWarehouseS3" . | fromJson }}
+    {{- range $key, $_ := ($.Files.Get "modules/clickhouse/secrets.yaml" | fromYaml) }}
+    {{- $_ := set $env $key (dict "valueFrom" (dict "secretKeyRef" (dict "name" (include "posthog.secret" $) "key" $key))) }}
+    {{- end }}
+    {{- $chEnvSettings := dict "env" (.Values.clickhouse.env | default dict) "secretEnv" (.Values.clickhouse.secretEnv | default dict) }}
+    {{- $chEnvLayer := include "posthog.envLayer" (dict "settings" $chEnvSettings "secret" (include "posthog.secret" .)) | fromJson }}
+    {{- range $key, $_ := include "posthog.envNullKeys" (dict "settings" $chEnvSettings "resolved" $chEnvLayer) | fromJson }}
+    {{- $_ := unset $env $key }}
+    {{- end }}
+    {{- range $key, $entry := $chEnvLayer }}
+    {{- if and (has $key $s3Keys) (or $whS3 (hasPrefix "WAREHOUSE_CLICKHOUSE_S3_" $key) (and (not (hasKey $entry "valueFrom")) (empty (trim ($entry.value | default ""))))) }}{{ continue }}{{ end }}
+    {{- $_ := set $env $key $entry }}
+    {{- end }}
+    {{- range $key, $entry := $whS3 }}
+    {{- $_ := set $env $key $entry }}
+    {{- end }}
+    {{- $chEnv := include "posthog.renderEnv" (dict "entries" $env) }}
+    {{- with $chEnv }}
+    env:
+      {{- . | nindent 6 }}
+    {{- end }}
+    volumeMounts:
+      - {name: posthog-server-config, mountPath: /etc/clickhouse-server/config.d, readOnly: true}
+      - {name: posthog-users-config, mountPath: /etc/clickhouse-server/users.d, readOnly: true}
+      - {name: posthog-functions-config, mountPath: /etc/clickhouse-server/functions, readOnly: true}
+      - {name: posthog-udf, mountPath: /var/lib/clickhouse/user_scripts, readOnly: true}
+      - {name: posthog-idl, mountPath: /var/lib/clickhouse/format_schemas, readOnly: true}
+      - {name: posthog-replica-config, mountPath: /etc/posthog-replica, readOnly: true}
+      {{- range (.Values.clickhouse.extraVolumeMounts | default list) }}
+      - {{ . | toJson }}
+      {{- end }}
+---
+apiVersion: clickhouse.com/v1alpha1
+kind: KeeperCluster
+metadata:
+  name: {{ $keeperClusterName }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "clickhouse-keeper") | nindent 4 }}
+spec:
+  replicas: {{ int (.Values.keeper.replicas | default 1) }}
+  clusterDomain: {{ include "posthog.clusterDomain" . | quote }}
+  {{- $kpLabels := include "posthog.mergeDict" (dict "base" (.Values.keeper.podLabels | default dict) "override" (dict "posthog.com/release" .Release.Name "app.kubernetes.io/component" "clickhouse-keeper")) | fromJson }}
+  labels:
+    {{- toYaml $kpLabels | nindent 4 }}
+  {{- $kpAnn := include "posthog.mergeDict" (dict "base" (.Values.podAnnotations | default dict) "override" (.Values.keeper.podAnnotations | default dict)) | fromJson }}
+  {{- with $kpAnn }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  settings:
+    logger:
+      level: information
+      logToFile: false
+    {{- $kpExtra := include "posthog.clickhouseExtraConfig" (dict "extraConfig" .Values.keeper.extraConfig "prom" $kpProm) | fromJson }}
+    {{- with $kpExtra }}
+    extraConfig:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  {{- $kpPdb := include "posthog.trimDict" .Values.keeper.podDisruptionBudget | fromJson }}
+  {{- with $kpPdb }}
+  podDisruptionBudget: {{ . | toJson }}
+  {{- end }}
+  dataVolumeClaimSpec:
+    {{- include "posthog.operatorStorage" .Values.keeper.storage | nindent 4 }}
+  podTemplate:
+    {{- include "posthog.clickhousePodTemplateBase" (dict "root" . "scope" .Values.keeper) | nindent 4 }}
+  containerTemplate:
+    image:
+      {{- include "posthog.operatorImage" .Values.images.keeper | nindent 6 }}
+    imagePullPolicy: {{ .Values.imagePullPolicy }}
+    {{- $kpResources := include "posthog.cleanResources" (dict "resources" .Values.keeper.resources) | fromJson }}
+    {{- with $kpResources }}
+    resources: {{ . | toJson }}
+    {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "clickhouse") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: {{ include "posthog.name" (dict "root" . "component" "clickhouse") }}
+    clickhouse.com/role: clickhouse-server
+  ports:
+    - {name: http, port: 8123, targetPort: 8123, appProtocol: http}
+    - {name: native, port: 9000, targetPort: 9000}
+    {{- if $chProm.enabled }}
+    - {name: metrics, port: {{ int $chProm.port }}, targetPort: {{ int $chProm.port }}, appProtocol: http}
+    {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-query
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "clickhouse-query") | nindent 4 }}
+spec:
+  selector:
+    app: {{ include "posthog.name" (dict "root" . "component" "clickhouse") }}
+    clickhouse.com/role: clickhouse-server
+    {{- if gt $shards 1 }}
+    clickhouse.com/shard-id: "0"
+    {{- end }}
+  ports:
+    - {name: http, port: 8123, targetPort: 8123, appProtocol: http}
+    - {name: native, port: 9000, targetPort: 9000}
+{{- if $kpProm.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-keeper-metrics
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "clickhouse-keeper") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    posthog.com/release: {{ .Release.Name | quote }}
+    app.kubernetes.io/component: clickhouse-keeper
+    clickhouse.com/role: clickhouse-keeper
+  ports:
+    - {name: metrics, port: {{ int $kpProm.port }}, targetPort: {{ int $kpProm.port }}, appProtocol: http}
+{{- end }}

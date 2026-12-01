@@ -1,0 +1,58 @@
+temporal:
+  dataService: temporal
+  strategy: {type: Recreate}
+  image: temporal
+  resources:
+    requests: {cpu: 200m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  bootstrapSteps: [wait-for-postgres]
+  ports:
+  - {name: p7233, containerPort: 7233, appProtocol: kubernetes.io/h2c}
+  - {name: p9090, containerPort: 9090, appProtocol: http}
+  metrics: {port: 9090, path: /metrics}
+  env:
+    DB: postgres12
+    DB_PORT: '@PG_PORT@'
+    DEFAULT_NAMESPACE_RETENTION: '@TEMPORAL_NAMESPACE_RETENTION@'
+    DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+    ENABLE_ES: 'false'
+    POSTGRES_SEEDS: '@PG_HOST@'
+    POSTGRES_TLS_CA_FILE: '@PG_TLS_CA_FILE@'
+    POSTGRES_TLS_DISABLE_HOST_VERIFICATION: '@PG_TLS_DISABLE_HOST_VERIFICATION@'
+    POSTGRES_TLS_ENABLED: '@PG_TLS_ENABLED@'
+    POSTGRES_TLS_SERVER_NAME: '@PG_TLS_SERVER_NAME@'
+    POSTGRES_USER: '@PG_USER@'
+    PROMETHEUS_ENDPOINT: 0.0.0.0:9090
+    SQL_CA: '@PG_TLS_CA_FILE@'
+    SQL_HOST_NAME: '@PG_TLS_SERVER_NAME@'
+    SQL_HOST_VERIFICATION: '@PG_SQL_HOST_VERIFICATION@'
+    SQL_TLS_ENABLED: '@PG_TLS_ENABLED@'
+  secretEnv:
+    POSTGRES_PWD: POSTGRES_PASSWORD
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+  configFiles:
+  - key: temporal.yaml
+    mountPath: /etc/temporal/config/dynamicconfig/development-sql.yaml
+  startupProbe:
+    grpc: &temporal-probe
+      port: 7233
+      service: temporal.api.workflowservice.v1.WorkflowService
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
+  readinessProbe:
+    grpc: *temporal-probe
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    grpc: *temporal-probe
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 4

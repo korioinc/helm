@@ -1,0 +1,2 @@
+kafka--wait-for-kafka.py: modules/kafka/wait-for-kafka.py
+kafka--topics.txt: modules/kafka/topics.txt

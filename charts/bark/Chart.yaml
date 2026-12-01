@@ -1,0 +1,22 @@
+apiVersion: v2
+name: bark
+description: Simple self-hosted Bark push notification server (Finb/bark-server) for Kubernetes.
+type: application
+version: 0.1.0
+appVersion: "v2.4.0"
+home: https://github.com/Finb/Bark
+sources:
+  - https://github.com/Finb/bark-server
+  - https://github.com/Finb/Bark
+  - https://github.com/korioinc/helm
+maintainers:
+  - name: jskorlol
+    email: jskorlol@gmail.com
+keywords:
+  - bark
+  - push
+  - notification
+  - apns
+  - ios
+annotations:
+  artifacthub.io/category: streaming-messaging

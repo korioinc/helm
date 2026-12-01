@@ -1,0 +1,42 @@
+postgres-db:
+  dataService: postgres
+  strategy: {type: Recreate}
+  image: postgres
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  ports:
+    - 5432
+  env:
+    PGDATA: /var/lib/postgresql/18/docker
+    POSTGRES_DB: posthog
+    POSTGRES_USER: posthog
+  secretEnv:
+    POSTGRES_PASSWORD: POSTGRES_PASSWORD
+  dataMounts:
+    - mountPath: /var/lib/postgresql
+      subPath: ''
+  # Official postgres entrypoint initializes PGDATA ownership as root then drops to postgres via gosu.
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+      add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+  startupProbe:
+    exec: &pg-probe
+      command:
+        - /bin/sh
+        - -ec
+        - pg_isready -U "$POSTGRES_USER" -h 127.0.0.1
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
+  readinessProbe:
+    exec: *pg-probe
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    exec: *pg-probe
+    periodSeconds: 20
+    timeoutSeconds: 10
+    failureThreshold: 6

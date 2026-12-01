@@ -1,0 +1,184 @@
+PostHog {{ .Release.Name }} ({{ .Chart.Version }}) in namespace {{ .Release.Namespace }}.
+
+Check Operator resources and migration Job:
+  kubectl -n {{ .Release.Namespace }} get kafka,kafkanodepool,kafkatopic,clickhousecluster,keepercluster,pods,pvc
+  kubectl -n {{ .Release.Namespace }} describe job {{ include "posthog.migrationJobName" . }}
+  kubectl -n {{ .Release.Namespace }} logs job/{{ include "posthog.migrationJobName" . }} -c <container-name>
+
+{{- $siteUrl := include "posthog.siteUrl" . }}
+Site URL: {{ $siteUrl }}
+{{- $auth := .Values.auth | default dict }}
+{{- $ingress := .Values.ingress | default dict }}
+{{- $httpRoute := .Values.httpRoute | default dict }}
+{{- $caddy := index .Values "caddy-proxy" | default dict }}
+{{- $isHttps := hasPrefix "https://" $siteUrl }}
+{{- $localWhRedir := eq (include "posthog.localWarehouseHttpRedirect" .) "true" }}
+{{- $ingEnabled := $ingress.enabled | default false }}
+{{- $hrEnabled := $httpRoute.enabled | default false }}
+{{- $hasIngressWh := and $ingEnabled (dig "warehouseHttp" "enabled" false $ingress) }}
+{{- $hasRouteWh := and $hrEnabled (dig "warehouseHttpRedirect" "enabled" false $httpRoute) }}
+{{- if $ingEnabled }}
+{{ ternary "HTTPS" "HTTP" $isHttps }} Ingress: {{ .Release.Name }} -> caddy-proxy:80
+{{- if and $localWhRedir $hasIngressWh }}
+Warehouse HTTP Ingress: {{ .Release.Name }}-warehouse-http -> caddy-proxy:8081
+{{- end }}
+{{- end }}
+{{- if $hrEnabled }}
+Gateway API HTTPRoute: {{ .Release.Name }} -> caddy-proxy:80
+{{- if and $localWhRedir $hasRouteWh }}
+Warehouse HTTP Redirect HTTPRoute: {{ .Release.Name }}-warehouse-http (307 -> HTTPS)
+{{- end }}
+{{- end }}
+{{- if and (or $ingEnabled $hrEnabled) $localWhRedir (not $hasIngressWh) (not $hasRouteWh) }}
+Route local warehouse HTTP /data-warehouse externally to caddy-proxy:8081.
+{{- end }}
+{{- if and (not $ingEnabled) (not $hrEnabled) }}
+{{- if $localWhRedir }}
+Route HTTPS to caddy-proxy:80 and local warehouse HTTP /data-warehouse to caddy-proxy:8081.
+{{- else }}
+Route {{ ternary "HTTPS" "HTTP" $isHttps }} to caddy-proxy:80.
+{{- end }}
+{{- end }}
+{{- if and $localWhRedir $hasIngressWh (empty $caddy.trustedProxyCIDRs) }}
+WARNING: ingress.warehouseHttp.enabled=true with empty caddy-proxy.trustedProxyCIDRs disables :8081 HTTPS passthrough (X-Forwarded-Proto: https), which causes an infinite 307 redirect loop on /data-warehouse and /data-warehouse/* on host-merging Ingress controllers (e.g. ingress-nginx).
+  Set caddy-proxy.trustedProxyCIDRs (e.g. ["private_ranges"] or your Ingress controller CIDR), or restrict ingress.warehouseHttp to HTTP-only routing via controller annotations (e.g. Traefik router.entrypoints: web).
+{{- end }}
+{{- $routeWhMissingSection := false }}
+{{- if and $localWhRedir $hasRouteWh }}
+{{- range ($httpRoute.warehouseHttpRedirect.parentRefs | default list) }}
+{{- if and (kindIs "map" .) (empty (trim (toString (.sectionName | default "")))) }}{{- $routeWhMissingSection = true -}}{{- end }}
+{{- end }}
+{{- end }}
+{{- if and $routeWhMissingSection (empty $caddy.trustedProxyCIDRs) }}
+WARNING: httpRoute.warehouseHttpRedirect.parentRefs omits sectionName with empty caddy-proxy.trustedProxyCIDRs; if the parent Gateway also serves HTTPS, :8081 will 307-loop /data-warehouse and /data-warehouse/*.
+  Target an HTTP-only Gateway listener via httpRoute.warehouseHttpRedirect.parentRefs[].sectionName (e.g. http) or set caddy-proxy.trustedProxyCIDRs.
+{{- end }}
+{{- if empty $caddy.trustedProxyCIDRs }}
+Note: Set caddy-proxy.trustedProxyCIDRs (e.g. ["private_ranges"] or your Ingress/Gateway/LB CIDR) so Caddy preserves client IPs and X-Forwarded-Proto.
+{{- end }}
+{{- if hasPrefix "http://" $siteUrl }}
+Note: siteUrl uses plain HTTP ({{ $siteUrl }}); web defaults SECURE_COOKIES=false and SOCIAL_AUTH_REDIRECT_IS_HTTPS=false so browser login and OAuth work without HTTPS. Use https:// for production deployments.
+{{- end }}
+
+Local diagnostics:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/caddy-proxy 8000:80
+{{- if and .Values.rustfs.enabled (dig "console" "enabled" true .Values.rustfs) }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/rustfs-storage 9001:9001
+{{- end }}
+
+ClickHouse local administration (uses Operator-managed client config):
+  kubectl -n {{ .Release.Namespace }} exec {{ include "posthog.clickhousePodName" (dict "root" . "shard" 0 "replica" 0) }} -- \
+    clickhouse-client --config-file=/etc/clickhouse-client/config.yaml --host 127.0.0.1 --port 9000 --query 'SELECT version()'
+
+Runtime Secret: {{ include "posthog.secret" . }}
+ClickHouse State Secret: {{ include "posthog.clickhouseStateSecretName" . }}
+{{- if or (empty (trim (toString ($auth.existingSecret | default "")))) (empty (trim (toString (.Values.clickhouse.existingStateSecret | default "")))) }}
+WARNING: Generated Secrets are enabled (auth.existingSecret and/or clickhouse.existingStateSecret is empty).
+  For ArgoCD/Flux GitOps deployments, pre-provision external Secrets and set gitops.requireExternalSecrets=true
+  so syncs never regenerate credentials.
+{{- end }}
+{{- if and (kindIs "slice" .Values.clickhouse.settings.remoteUrlAllowHosts) (has ".*" .Values.clickhouse.settings.remoteUrlAllowHosts) }}
+WARNING: clickhouse.settings.remoteUrlAllowHosts includes '.*' (unrestricted ClickHouse url()/s3() egress).
+  Restrict it to explicit host regexes or set it to null for safe chart-derived defaults in production.
+{{- end }}
+{{- if .Values.postgres.enabled }}
+Note: Bundled PostgreSQL runs as a single instance without PgBouncer. For high-replica or autoscaled production deployments, use managed/external HA PostgreSQL (postgres.enabled=false).
+{{- else }}
+{{- $pgCa := include "posthog.postgresCa" . | fromJson }}
+{{- $pgExt := .Values.postgres.external | default dict }}
+{{- $pgTls := dig "tls" false $pgExt }}
+{{- $pgTlsCaRaw := trim (toString (dig "tlsCaFile" "" $pgExt | default "")) }}
+{{- if $pgCa.enabled }}
+Note: External PostgreSQL CA bundle is mounted at {{ $pgCa.filePath }} on PostgreSQL workloads and Jobs; use ?sslmode=verify-full&sslrootcert={{ $pgCa.filePath }} in DATABASE_URL and CYCLOTRON_NODE_DATABASE_URL (compatible across Python psycopg, psql, Rust sqlx, and Node pg).{{- if and .Values.temporal.enabled (not $pgTls) }} If external PostgreSQL enforces TLS, set postgres.external.tls=true for bundled Temporal as well.{{- end }}
+{{- else if and $pgTls (empty $pgTlsCaRaw) }}
+WARNING: postgres.external.tls=true without postgres.external.caBundleConfigMap/caBundleSecret (or tlsCaFile): pinned posthog-node (pg) treats ?sslmode=require/prefer/verify-ca as verify-full against Mozilla CAs (failing against AWS RDS/Cloud SQL/private CAs) and crashes on ?sslrootcert=system, while psycopg/psql reject ?uselibpqcompat=true and ?sslmode=no-verify. Set postgres.external.caBundleConfigMap (or caBundleSecret) and use ?sslmode=verify-full&sslrootcert=/etc/posthog/postgres-ca/ca.crt in DATABASE_URL and CYCLOTRON_NODE_DATABASE_URL.
+{{- end }}
+{{- end }}
+{{- if and (not .Values.redis.enabled) (dig "external" "tls" false .Values.redis) }}
+WARNING: redis.external.tls=true: verify that your pinned Rust service images (capture, feature-flags, hypercache-server) support rediss:// TLS, or terminate TLS externally (e.g. sidecar/stunnel).
+{{- end }}
+{{- $redisExt := not .Values.redis.enabled }}
+{{- $redisExtCfg := .Values.redis.external | default dict }}
+{{- $redisExtTls := and $redisExt ($redisExtCfg.tls | default false) }}
+{{- $redisExtUrlSec := and $redisExt (not (empty (trim (toString ($redisExtCfg.urlSecretKey | default ""))))) }}
+{{- $valkeyExt := .Values.valkey.external | default dict }}
+{{- $valkeyPlainUnauth := or .Values.valkey.enabled (and (not ($valkeyExt.tls | default false)) (empty (trim (toString ($valkeyExt.passwordSecretKey | default ""))))) }}
+{{- $ffOv := (index (.Values.workloads | default dict) "feature-flags") | default dict }}
+{{- $ffOvEnv := $ffOv.env | default dict }}
+{{- $ffOvSec := $ffOv.secretEnv | default dict }}
+{{- $ffHasCookielessOverride := or (not (empty (trim (toString ($ffOvEnv.COOKIELESS_REDIS_HOST | default ""))))) (not (empty (trim (toString ($ffOvSec.COOKIELESS_REDIS_HOST | default ""))))) (not (empty ($ffOv.envFrom | default list))) }}
+{{- if and (or $redisExtTls $redisExtUrlSec) (not $valkeyPlainUnauth) (not $ffHasCookielessOverride) }}
+WARNING: feature-flags eagerly dials redis://localhost:6379 at startup even with COOKIELESS_DISABLED=true, and no plaintext unauthenticated Valkey fallback is available.
+  Set workloads.feature-flags.env.COOKIELESS_REDIS_HOST/COOKIELESS_REDIS_PORT (or secretEnv/envFrom) to a plaintext unauthenticated Redis/Valkey endpoint, or add a localhost:6379 sidecar container.
+{{- end }}
+{{- $redisExtPyUrlSec := and $redisExt (not (empty (trim (toString ($redisExtCfg.pythonUrlSecretKey | default ""))))) }}
+{{- $redisDjangoUrlFallback := or $redisExtTls $redisExtUrlSec $redisExtPyUrlSec }}
+{{- $wh := .Values.warehouse | default dict }}
+{{- $whEnv := $wh.env | default dict }}
+{{- $whSec := include "posthog.compactDict" ($wh.secretEnv | default dict) | fromJson }}
+{{- $dwHasRedisOverride := or (not (empty (trim (toString ($whEnv.DATA_WAREHOUSE_REDIS_HOST | default ""))))) (not (empty (trim (toString ($whSec.DATA_WAREHOUSE_REDIS_HOST | default ""))))) (not (empty ($wh.envFrom | default list))) }}
+{{- if and .Values.features.dataWarehouse.enabled $redisDjangoUrlFallback (not $dwHasRedisOverride) }}
+{{- if not $valkeyPlainUnauth }}
+WARNING: Upstream Data Warehouse V3 pipeline locks and resumable source checkpoints require a plaintext unauthenticated DATA_WAREHOUSE_REDIS_HOST/PORT (they do not fall back to REDIS_URL), and no plaintext unauthenticated Valkey fallback is available; Data Warehouse syncs will be skipped (fail closed).
+  Set warehouse.env.DATA_WAREHOUSE_REDIS_HOST/DATA_WAREHOUSE_REDIS_PORT (or warehouse.secretEnv/envFrom) to a plaintext unauthenticated Redis/Valkey endpoint (or sidecar proxy), or set features.dataWarehouse.enabled=false.
+{{- else if .Values.valkey.enabled }}
+Note: Data Warehouse Redis (DATA_WAREHOUSE_REDIS_HOST/PORT) is routed to bundled in-memory Valkey (valkey:6379) because upstream Data Warehouse pipelines do not support Redis TLS/AUTH; because bundled Valkey uses non-persistent allkeys-lru, set warehouse.env.DATA_WAREHOUSE_REDIS_HOST/DATA_WAREHOUSE_REDIS_PORT to a dedicated persistent plaintext Redis/proxy if durable sync locks and checkpoints are required.
+{{- else }}
+{{- $vkHost := include "posthog.urlHost" (include "posthog.bareHost" ($valkeyExt.host | default "")) }}
+{{- $vkPort := include "posthog.intDefault" (dict "value" $valkeyExt.port "default" 6379) }}
+Note: Data Warehouse Redis (DATA_WAREHOUSE_REDIS_HOST/PORT) is routed to external plaintext Valkey ({{ $vkHost }}:{{ $vkPort }}) because upstream Data Warehouse pipelines do not support Redis TLS/AUTH.
+{{- end }}
+{{- end }}
+{{- if and .Values.features.livestream.enabled (not .Values.redis.enabled) (not (empty (trim (toString (dig "external" "urlSecretKey" "" (.Values.redis | default dict)))))) }}
+Note: Upstream livestream does not support Redis AUTH/passwords, so Redis pub/sub and shared stats are omitted when redis.external.urlSecretKey is set (keep workloads.livestream.replicas=1 or front an unauthenticated Redis proxy).
+{{- end }}
+{{- if not .Values.temporal.enabled }}
+Note: External Temporal is enabled; if OperatorService.AddSearchAttributes is restricted (e.g. Temporal Cloud), pre-register PostHog custom search attributes (PostHogTeamId Int; PostHogOrgId, PostHogDagId, PostHogScheduleType, PostHogScheduleFingerprint, PostHogSessionRecordingId, PostHogScannerId Keyword).
+{{- if dig "external" "tls" false .Values.temporal }}
+Note: External Temporal mTLS (temporal.external.tls=true) requires a server certificate signed by a publicly trusted CA (e.g. Temporal Cloud), as upstream Django sync_connect/async_connect and cymbal do not consume custom TEMPORAL_CLIENT_ROOT_CA.
+{{- end }}
+{{- end }}
+{{- $kfRf := int (.Values.kafka.replicationFactor | default 1) }}
+{{- $kfMinIsr := int (include "posthog.kafkaEffectiveMinIsr" .) }}
+{{- if and (ge $kfRf 2) (eq $kfMinIsr $kfRf) }}
+WARNING: kafka.minInSyncReplicas equals kafka.replicationFactor ({{ $kfRf }}); Kafka broker rolling restarts will pause producer writes until all replicas are in-sync.
+{{- end }}
+{{- if .Values.features.dataWarehouse.enabled }}
+{{- $whEp := index (include "posthog.clickhouseWarehouseS3" . | fromJson) "WAREHOUSE_CLICKHOUSE_S3_ENDPOINT" | default dict }}
+{{- $whEpVal := trim (toString ($whEp.value | default "")) }}
+{{- $whEpDynamic := and (not (hasKey $whEp "valueFrom")) (not (empty $whEpVal)) (ne (include "posthog.isValidHttpUrl" (dict "url" $whEpVal)) "true") }}
+{{- $whEpHidden := or (hasKey $whEp "valueFrom") $whEpDynamic }}
+{{- $whEpLiteral := and (not (empty $whEp)) (not $whEpHidden) }}
+{{- $whDomVal := trim (toString ($whEnv.DATAWAREHOUSE_BUCKET_DOMAIN | default "")) }}
+{{- $whDomUrl := ternary $whDomVal (printf "http://%s" $whDomVal) (or (hasPrefix "http://" (lower $whDomVal)) (hasPrefix "https://" (lower $whDomVal))) }}
+{{- $whDomDynamic := and (not (empty $whDomVal)) (ne (include "posthog.isValidHttpUrl" (dict "url" $whDomUrl)) "true") }}
+{{- $whDomHidden := or (hasKey $whSec "DATAWAREHOUSE_BUCKET_DOMAIN") $whDomDynamic }}
+{{- $whNoLiteralHost := and (or (empty $whDomVal) $whDomDynamic) (not $whEpLiteral) }}
+{{- $extDw := ne (include "posthog.localWarehouseActive" .) "true" }}
+{{- $whAnyWorkloadEnvFrom := false }}
+{{- range $dwSvc := list "web" "celery-worker" "temporal-django-worker" "temporal-worker-llma-evals" "warehouse-load-worker" }}
+{{- $dwSvcCfg := (index ($.Values.workloads | default dict) $dwSvc) | default dict }}
+{{- if not (empty ($dwSvcCfg.envFrom | default list)) }}
+{{- $whAnyWorkloadEnvFrom = true }}
+{{- end }}
+{{- end }}
+{{- $whUnconfigured := and $extDw $whNoLiteralHost (not $whEpHidden) (not $whDomHidden) (empty ($wh.envFrom | default list)) (empty (trim (toString ($whEnv.DATAWAREHOUSE_BUCKET | default "")))) (not (hasKey $whSec "DATAWAREHOUSE_BUCKET")) }}
+{{- if and (kindIs "invalid" .Values.clickhouse.settings.remoteUrlAllowHosts) (or $whEpHidden $whDomHidden (and $extDw $whNoLiteralHost (or (not $whUnconfigured) $whAnyWorkloadEnvFrom))) }}
+WARNING: External Data Warehouse is enabled without literal warehouse.env.{DATAWAREHOUSE_BUCKET_DOMAIN,WAREHOUSE_CLICKHOUSE_S3_ENDPOINT} (e.g. via warehouse.secretEnv or envFrom) and clickhouse.settings.remoteUrlAllowHosts is null.
+  Set clickhouse.settings.remoteUrlAllowHosts explicitly if ClickHouse needs to query an external Data Warehouse bucket host not already covered by rustfs.external.endpoint.
+{{- end }}
+{{- if $whUnconfigured }}
+Note: External Data Warehouse (USE_LOCAL_SETUP=false) is enabled without warehouse.env/secretEnv/envFrom bucket settings; configure your external warehouse S3 settings if you run Data Warehouse syncs.
+{{- end }}
+{{- if and (not .Values.rustfs.enabled) (eq (include "posthog.warehouseUseLocalSetup" .) "true") }}
+Note: External path-style Data Warehouse (rustfs.enabled=false with USE_LOCAL_SETUP=true) constructs http://<DATAWAREHOUSE_BUCKET_DOMAIN>/... URLs in upstream PostHog (requiring ClickHouse HTTP reachability or an HTTP->HTTPS 307 redirect, and setting BUCKET_PATH equal to the bucket name in BUCKET_URL for materialized views).
+{{- end }}
+{{- end }}
+{{- $keepTopics := ternary true .Values.kafka.keepTopics (kindIs "invalid" .Values.kafka.keepTopics) }}
+PVCs, migration Jobs,{{- if $keepTopics }} KafkaTopics,{{- end }} and generated Secrets carry helm.sh/resource-policy: keep.
+Active migration Jobs omit ttlSecondsAfterFinished so wait-for-migration never hits 404 on pod restarts or scale-ups; prune superseded <release>-migrate-<oldhash>, <release>-temporal-schedules-<oldhash>, and <release>-rustfs-lifecycle-<oldhash> Jobs after upgrades stabilize (suspend or delete a stuck Pending/ImagePullBackOff superseded migrate Job to unblock the next upgrade).
+Before running helm rollback or reverting a migration-hashed value (including migration.retryNonce), delete the kept <release>-migrate-<oldhash> Job first to avoid 409 AlreadyExists (and never revert migration.retryNonce to a hash whose kept Job ended Failed).
+{{- if $keepTopics }}
+Note: Because KafkaTopic CRs are kept on uninstall, delete leftover KafkaTopics (or set kafka.keepTopics=false before uninstall) if reinstalling under a different release name in this namespace.
+{{- end }}
+Back up PVCs and Secrets together before major upgrades.

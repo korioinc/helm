@@ -1,0 +1,50 @@
+image:
+  repository: ghcr.io/finb/bark-server
+  # Empty defaults to Chart.yaml appVersion.
+  tag: ""
+  # A digest takes precedence over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# Bark uses embedded Bbolt storage at /data/bark.db by default.
+# Keep a single replica with Recreate updates while persistence is enabled.
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: ""
+  size: 1Gi
+  annotations:
+    helm.sh/resource-policy: keep
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  annotations: {}
+  # Optional existing TLS Secret in the release namespace.
+  tlsSecretName: ""
+
+# Optional environment variables passed to bark-server (for example TZ or BARK_SERVER_* flags).
+# Keep secrets (such as BARK_SERVER_BASIC_AUTH_PASSWORD or BARK_SERVER_DSN) in envFrom Secrets.
+env: {}
+envFrom: []
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 32Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
