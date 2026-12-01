@@ -3,13 +3,13 @@
 # A nonempty digest takes precedence over tag. Clear digest when switching tags.
 image:
   repository: ghcr.io/posthog/posthog
-  tag: 2a33e8053920b261270ec1b01bd764f4cb89e47e
+  tag: 8328c9920615d7fde2fd9dd46c8c74516c33024d
   digest: ''
 
 images:
   sqlx-migrate:
     repository: ghcr.io/posthog/posthog/sqlx-migrate
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   browserless:
     repository: ghcr.io/browserless/chromium
@@ -17,11 +17,11 @@ images:
     digest: sha256:79a37927bdd235c8f5a299a8846c37e946c3505dff2562ece3922d4562d016a3
   capture:
     repository: ghcr.io/posthog/posthog/capture
-    tag: sha-a49d480
+    tag: sha-13da744
     digest: ''
   capture-logs:
     repository: ghcr.io/posthog/posthog/capture-logs
-    tag: sha-a49d480
+    tag: sha-13da744
     digest: ''
   clickhouse:
     repository: ghcr.io/posthog/clickhouse-posthog
@@ -29,7 +29,7 @@ images:
     digest: sha256:feac30bb98c5e66f70c88ecfa2669018ac96d251c1ac54960177500970543138
   cymbal:
     repository: ghcr.io/posthog/posthog/cymbal
-    tag: sha-8f9d9a8
+    tag: sha-e90f878
     digest: ''
   postgres:
     repository: postgres
@@ -41,15 +41,15 @@ images:
     digest: sha256:b88bf32c663e2599bd3742ded6cd9106431288528c0d2c9425fb03f348f59419
   feature-flags:
     repository: ghcr.io/posthog/posthog/feature-flags
-    tag: sha-c60d921
+    tag: sha-e90f878
     digest: ''
   hypercache-server:
     repository: ghcr.io/posthog/posthog/hypercache-server
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   node:
     repository: ghcr.io/posthog/posthog-node
-    tag: 9cff6cbe8cf3ad3608e60c1fc4772508dc415a06
+    tag: a9f7c8bbe4ba9a0fa2ccad84410f38ba4c101b38
     digest: ''
   kafka:
     repository: quay.io/strimzi/kafka
@@ -57,7 +57,7 @@ images:
     digest: sha256:9cea505e434a53cea40941d2c6e9aa5896792fe9c9380feb1d7adea3867a3a0b
   livestream:
     repository: ghcr.io/posthog/posthog/livestream
-    tag: sha-fb73e314913e79efd10f7291669ab9ac19a05bbc
+    tag: sha-73927d87773a789f2274b370dd770301e76ce1d2
     digest: ''
   rustfs:
     repository: rustfs/rustfs
@@ -65,39 +65,39 @@ images:
     digest: sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
   personhog-changelog-relay:
     repository: ghcr.io/posthog/posthog/personhog-changelog-relay
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   personhog-identity:
     repository: ghcr.io/posthog/posthog/personhog-identity
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   personhog-leader:
     repository: ghcr.io/posthog/posthog/personhog-leader
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   personhog-publisher:
     repository: ghcr.io/posthog/posthog/personhog-publisher
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   personhog-replica:
     repository: ghcr.io/posthog/posthog/personhog-replica
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   personhog-router:
     repository: ghcr.io/posthog/posthog/personhog-router
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   personhog-writer:
     repository: ghcr.io/posthog/posthog/personhog-writer
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   property-defs-rs:
     repository: ghcr.io/posthog/posthog/property-defs-rs
-    tag: sha-a49d480
+    tag: sha-e90f878
     digest: ''
   recording-rasterizer:
     repository: ghcr.io/posthog/posthog-recording-rasterizer
-    tag: 9cff6cbe8cf3ad3608e60c1fc4772508dc415a06
+    tag: 9387b1b32860505d97c4b0b67dd48d0d7249d962
     digest: ''
   caddy-proxy:
     repository: caddy
