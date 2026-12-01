@@ -2,7 +2,7 @@ apiVersion: v2
 name: posthog
 description: PostHog with operator-managed Apache Kafka, ClickHouse and Keeper
 type: application
-version: 1.0.0
+version: 1.0.1
 appVersion: "2a33e8053920b261270ec1b01bd764f4cb89e47e"
 kubeVersion: ">=1.32.0-0"
 home: https://posthog.com
@@ -28,14 +28,8 @@ annotations:
     - name: PostHog license
       url: https://github.com/PostHog/posthog/blob/master/LICENSE
   artifacthub.io/changes: |
-    - kind: added
-      description: Initial 1.0.0 release with a GitOps-compatible declarative architecture and deterministic content-hashed migration Jobs decoupled from capacity scaling.
-    - kind: added
-      description: Manage Apache Kafka topics declaratively via Strimzi Topic Operator (KafkaTopic CRs) with optional Cruise Control auto-rebalancing, Strimzi metrics reporter + Exporter monitoring, broker config tuning, JVM options, JBOD volumes, and per-pool scheduling.
-    - kind: added
-      description: Support Operator-native ClickHouse multi-shard and multi-replica topologies, HA Keeper quorums (1/3/5/7+), Keeper-aware readiness probes, resource-aware ClickHouse memory/cache auto-tuning, and extraConfig pass-through.
-    - kind: added
-      description: Include modular product feature toggles, BYO external data store support (PostgreSQL, Redis, Valkey, etcd, Temporal, S3 + Workload Identity), Ingress and Gateway API HTTPRoute routing, Prometheus ServiceMonitor/PodMonitor observability, OpenShift UID compatibility (security.omitFixedUidGid), RustFS bucket lifecycle rules, and optional etcd defragmentation CronJob.
+    - kind: changed
+      description: Use official PostgreSQL 19.0 (inheriting the official image's versioned PGDATA=/var/lib/postgresql/19/docker) for bundled postgres-db.
   # Generated from values.yaml by scripts/update-posthog-images.rb.
   artifacthub.io/images: |
     - name: posthog
@@ -53,7 +47,7 @@ annotations:
     - name: cymbal
       image: ghcr.io/posthog/posthog/cymbal:sha-8f9d9a8
     - name: postgres
-      image: postgres@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+      image: postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     - name: etcd
       image: quay.io/coreos/etcd@sha256:b88bf32c663e2599bd3742ded6cd9106431288528c0d2c9425fb03f348f59419
     - name: feature-flags

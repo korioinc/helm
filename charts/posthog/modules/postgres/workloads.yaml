@@ -7,8 +7,9 @@ postgres-db:
     limits: {memory: 2Gi}
   ports:
     - 5432
+  # Inherit the official image's baked-in PGDATA (/var/lib/postgresql/$PG_MAJOR/docker) so
+  # images.postgres overrides preserve docker-entrypoint.sh's OLD_DATABASES guard.
   env:
-    PGDATA: /var/lib/postgresql/18/docker
     POSTGRES_DB: posthog
     POSTGRES_USER: posthog
   secretEnv:

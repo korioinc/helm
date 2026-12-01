@@ -199,6 +199,12 @@ raise 'explicit maxBytesBeforeExternalGroupBy=0 should omit external group by ta
 # 4b. Verify resource-aware PostgreSQL/Redis/Valkey tuning, /dev/shm mount, and Temporal production dynamicconfig.
 default_docs = render
 pg_dep = default_docs.find { |d| d['kind'] == 'Deployment' && d.dig('metadata', 'name') == 'scale-postgres-db' }
+pg_values_tag = YAML.safe_load_file(File.expand_path('../../charts/posthog/values.yaml', __dir__))
+                    .dig('images', 'postgres', 'tag').to_s
+pg_major = pg_values_tag[/\A(\d+)(?:[.-]|\z)/, 1]
+raise "unexpected images.postgres.tag: #{pg_values_tag.inspect}" unless pg_major
+pg_env = pg_dep.dig('spec', 'template', 'spec', 'containers', 0, 'env')
+raise "postgres-db must inherit image default PGDATA (found explicit override: #{pg_env.inspect})" if pg_env.any? { |e| e['name'] == 'PGDATA' }
 pg_args = pg_dep.dig('spec', 'template', 'spec', 'containers', 0, 'args')
 pg_vols = pg_dep.dig('spec', 'template', 'spec', 'volumes')
 pg_mounts = pg_dep.dig('spec', 'template', 'spec', 'containers', 0, 'volumeMounts')
