@@ -89,6 +89,101 @@ entries:
   - annotations:
       artifacthub.io/category: monitoring-logging
       artifacthub.io/changes: |
+        - kind: changed
+          description: Use official PostgreSQL 19.0 (inheriting the official image's versioned PGDATA=/var/lib/postgresql/19/docker) for bundled postgres-db.
+      artifacthub.io/images: |
+        - name: posthog
+          image: ghcr.io/posthog/posthog:2a33e8053920b261270ec1b01bd764f4cb89e47e
+        - name: sqlx-migrate
+          image: ghcr.io/posthog/posthog/sqlx-migrate:sha-a49d480
+        - name: browserless
+          image: ghcr.io/browserless/chromium@sha256:79a37927bdd235c8f5a299a8846c37e946c3505dff2562ece3922d4562d016a3
+        - name: capture
+          image: ghcr.io/posthog/posthog/capture:sha-a49d480
+        - name: capture-logs
+          image: ghcr.io/posthog/posthog/capture-logs:sha-a49d480
+        - name: clickhouse
+          image: ghcr.io/posthog/clickhouse-posthog@sha256:feac30bb98c5e66f70c88ecfa2669018ac96d251c1ac54960177500970543138
+        - name: cymbal
+          image: ghcr.io/posthog/posthog/cymbal:sha-8f9d9a8
+        - name: postgres
+          image: postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+        - name: etcd
+          image: quay.io/coreos/etcd@sha256:b88bf32c663e2599bd3742ded6cd9106431288528c0d2c9425fb03f348f59419
+        - name: feature-flags
+          image: ghcr.io/posthog/posthog/feature-flags:sha-c60d921
+        - name: hypercache-server
+          image: ghcr.io/posthog/posthog/hypercache-server:sha-a49d480
+        - name: node
+          image: ghcr.io/posthog/posthog-node:9cff6cbe8cf3ad3608e60c1fc4772508dc415a06
+        - name: kafka
+          image: quay.io/strimzi/kafka@sha256:9cea505e434a53cea40941d2c6e9aa5896792fe9c9380feb1d7adea3867a3a0b
+        - name: livestream
+          image: ghcr.io/posthog/posthog/livestream:sha-fb73e314913e79efd10f7291669ab9ac19a05bbc
+        - name: rustfs
+          image: rustfs/rustfs@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+        - name: personhog-changelog-relay
+          image: ghcr.io/posthog/posthog/personhog-changelog-relay:sha-a49d480
+        - name: personhog-identity
+          image: ghcr.io/posthog/posthog/personhog-identity:sha-a49d480
+        - name: personhog-leader
+          image: ghcr.io/posthog/posthog/personhog-leader:sha-a49d480
+        - name: personhog-publisher
+          image: ghcr.io/posthog/posthog/personhog-publisher:sha-a49d480
+        - name: personhog-replica
+          image: ghcr.io/posthog/posthog/personhog-replica:sha-a49d480
+        - name: personhog-router
+          image: ghcr.io/posthog/posthog/personhog-router:sha-a49d480
+        - name: personhog-writer
+          image: ghcr.io/posthog/posthog/personhog-writer:sha-a49d480
+        - name: property-defs-rs
+          image: ghcr.io/posthog/posthog/property-defs-rs:sha-a49d480
+        - name: recording-rasterizer
+          image: ghcr.io/posthog/posthog-recording-rasterizer:9cff6cbe8cf3ad3608e60c1fc4772508dc415a06
+        - name: caddy-proxy
+          image: caddy@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+        - name: redis
+          image: redis@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+        - name: temporal
+          image: temporalio/auto-setup@sha256:e9245820522233ec6a59ad69c6512ae4450705ee02bf6894fc61ba13b238c1c0
+        - name: valkey
+          image: valkey/valkey@sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a
+        - name: keeper
+          image: clickhouse/clickhouse-keeper@sha256:367f3f6a113e14046a547f7ffb962d70a2fc281379d59869aa718ab372c020cf
+      artifacthub.io/license: MIT
+      artifacthub.io/links: |
+        - name: Chart source
+          url: https://github.com/korioinc/helm/tree/main/charts/posthog
+        - name: support
+          url: https://github.com/korioinc/helm/issues
+        - name: PostHog license
+          url: https://github.com/PostHog/posthog/blob/master/LICENSE
+    apiVersion: v2
+    appVersion: 2a33e8053920b261270ec1b01bd764f4cb89e47e
+    created: "2026-12-01T20:47:44.357104566Z"
+    description: PostHog with operator-managed Apache Kafka, ClickHouse and Keeper
+    digest: 522510ab55c5a41d1ba9e9e3a11eb416e54c894a930214aa886bc427573d8f85
+    home: https://posthog.com
+    keywords:
+    - posthog
+    - analytics
+    - session-replay
+    - feature-flags
+    kubeVersion: '>=1.32.0-0'
+    maintainers:
+    - email: jskorlol@gmail.com
+      name: jskorlol
+    name: posthog
+    sources:
+    - https://github.com/PostHog/posthog
+    - https://github.com/korioinc/helm
+    type: application
+    urls:
+    - https://github.com/korioinc/helm/releases/download/posthog-1.0.1/posthog-1.0.1.tgz
+    version: 1.0.1
+  - annotations:
+      artifacthub.io/category: monitoring-logging
+      artifacthub.io/changes: |
         - kind: added
           description: Initial 1.0.0 release with a GitOps-compatible declarative architecture and deterministic content-hashed migration Jobs decoupled from capacity scaling.
         - kind: added
@@ -187,4 +282,4 @@ entries:
     urls:
     - https://github.com/korioinc/helm/releases/download/posthog-1.0.0/posthog-1.0.0.tgz
     version: 1.0.0
-generated: "2026-12-01T19:32:58.055850456Z"
+generated: "2026-12-01T20:47:44.357115762Z"
