@@ -1,0 +1,162 @@
+{{- include "posthog.validate" . -}}
+{{- $defaultAccount := include "posthog.name" (dict "root" . "component" "default") -}}
+{{- $waitAccount := include "posthog.name" (dict "root" . "component" "migration-wait") -}}
+{{- $storageAccount := include "posthog.name" (dict "root" . "component" "app-storage") -}}
+{{- $migrationAccount := include "posthog.name" (dict "root" . "component" "migration") -}}
+{{- $saAnnotations := include "posthog.compactDict" (dig "annotations" dict (.Values.serviceAccount | default dict)) | fromJson -}}
+{{- $migration := include "posthog.migration" . | fromJson -}}
+{{- $jobAnn := include "posthog.mergeDict" (dict "base" (.Values.migration.jobAnnotations | default dict) "override" (dict "helm.sh/resource-policy" "keep" "posthog.com/migration-hash" $migration.hash)) | fromJson -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $defaultAccount }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "default") | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $waitAccount }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "migration-wait") | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $storageAccount }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "app-storage") | nindent 4 }}
+  {{- with $saAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $waitAccount }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "migration-wait") | nindent 4 }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get]
+{{- $workloads := include "posthog.moduleMaps" (dict "root" . "file" "workloads.yaml") | fromJson }}
+{{- $customWaitSAs := list }}
+{{- range $wName, $wDef := $workloads }}
+{{- if and ($wDef.waitForBootstrap | default false) (eq (include "posthog.workloadEnabled" (dict "root" $ "workload" $wDef)) "true") }}
+{{- $wSa := trim (toString (dig "serviceAccountName" "" (index ($.Values.workloads | default dict) $wName | default dict) | default "")) }}
+{{- if and $wSa (ne $wSa $waitAccount) (ne $wSa $storageAccount) (not (has $wSa $customWaitSAs)) }}
+{{- $customWaitSAs = append $customWaitSAs $wSa }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $customWaitSAs = sortAlpha $customWaitSAs }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $waitAccount }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "migration-wait") | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $waitAccount }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $waitAccount }}, namespace: {{ .Release.Namespace | quote }}}
+  - {kind: ServiceAccount, name: {{ $storageAccount }}, namespace: {{ .Release.Namespace | quote }}}
+  {{- range $customWaitSAs }}
+  - {kind: ServiceAccount, name: {{ . | quote }}, namespace: {{ $.Release.Namespace | quote }}}
+  {{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $migrationAccount }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "migration") | nindent 4 }}
+  {{- with $saAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $migrationAccount }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "migration") | nindent 4 }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list]
+  - apiGroups: [clickhouse.com]
+    resources: [clickhouseclusters]
+    resourceNames: [{{ .Release.Name | quote }}]
+    verbs: [get]
+  - apiGroups: [kafka.strimzi.io]
+    resources: [kafkas]
+    resourceNames: [{{ .Release.Name | quote }}]
+    verbs: [get]
+  - apiGroups: [kafka.strimzi.io]
+    resources: [kafkatopics]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $migrationAccount }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "migration") | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $migrationAccount }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $migrationAccount }}, namespace: {{ .Release.Namespace | quote }}}
+  {{- with (trim (toString (.Values.migration.serviceAccountName | default ""))) }}
+  {{- if ne . $migrationAccount }}
+  - {kind: ServiceAccount, name: {{ . | quote }}, namespace: {{ $.Release.Namespace | quote }}}
+  {{- end }}
+  {{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $migration.name }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "migration") | nindent 4 }}
+  annotations:
+    {{- toYaml $jobAnn | nindent 4 }}
+spec:
+  {{- $migration.spec | toYaml | nindent 2 }}
+{{- if .Values.rustfs.enabled }}
+{{- $lcJob := include "posthog.rustfsLifecycleJob" . | fromJson }}
+{{- $lcJobAnn := include "posthog.mergeDict" (dict "base" (dig "lifecycle" "jobAnnotations" dict .Values.rustfs) "override" (dict "posthog.com/lifecycle-hash" $lcJob.hash)) | fromJson }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $lcJob.name }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "rustfs-lifecycle") | nindent 4 }}
+  annotations:
+    {{- toYaml $lcJobAnn | nindent 4 }}
+spec:
+  {{- $lcJob.spec | toYaml | nindent 2 }}
+{{- end }}
+{{- $tsMode := default "self-hosted" (trim (toString (dig "schedules" "mode" "" (.Values.temporal | default dict)))) }}
+{{- if ne $tsMode "disabled" }}
+{{- $tsJob := include "posthog.temporalSchedulesJob" . | fromJson }}
+{{- $tsJobAnn := include "posthog.mergeDict" (dict "base" (dig "schedules" "jobAnnotations" dict .Values.temporal) "override" (dict "posthog.com/schedules-hash" $tsJob.hash)) | fromJson }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $tsJob.name }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "temporal-schedules") | nindent 4 }}
+  annotations:
+    {{- toYaml $tsJobAnn | nindent 4 }}
+spec:
+  {{- $tsJob.spec | toYaml | nindent 2 }}
+{{- end }}

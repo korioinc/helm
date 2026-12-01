@@ -13,7 +13,9 @@ helm repo update
 
 | Chart | Description |
 | --- | --- |
+| [bark](https://github.com/korioinc/helm/tree/main/charts/bark) | Simple self-hosted Bark push notification server (`Finb/bark-server`) with persistent Bbolt storage and optional Ingress. |
 | [magpie](https://github.com/korioinc/helm/tree/main/charts/magpie) | Magpie model gateway with a local management UI and persistent credentials. Defaults to `latest`; set `image.tag` in `values.yaml` (e.g. `"0.1.1275"`) to pin the application version. |
+| [posthog](https://github.com/korioinc/helm/tree/main/charts/posthog) | Self-hosted PostHog with pinned official images, Strimzi-managed Kafka, and Operator-managed ClickHouse and Keeper. Configure images, storage, and ingress through values. |
 | [multica-runtime-controller](https://github.com/korioinc/helm/tree/main/charts/multica-runtime-controller) | Run Multica agent tasks in dedicated Kubernetes Pods with shared workspace storage. |
 
 Follow the chart's README for prerequisites, installation, provider configuration, and operations. Each chart includes its defaults in `values.yaml` and validation rules in `values.schema.json`.

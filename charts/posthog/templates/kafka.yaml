@@ -1,0 +1,199 @@
+{{- include "posthog.validate" . -}}
+{{- $cc := .Values.kafka.cruiseControl | default dict -}}
+{{- $eo := .Values.kafka.entityOperator | default dict -}}
+{{- $to := dig "topicOperator" dict $eo | default dict -}}
+{{- $defPart := int (.Values.kafka.defaultPartitions | default 1) -}}
+{{- $rf := int (.Values.kafka.replicationFactor | default 1) -}}
+{{- $minIsr := int (.Values.kafka.minInSyncReplicas | default 1) -}}
+{{- $brokerDefaults := dict
+  "auto.create.topics.enable" true
+  "num.partitions" $defPart
+  "log.retention.ms" 86400000
+  "log.segment.bytes" 134217728
+  "log.roll.ms" 43200000
+  "message.max.bytes" 10485760
+  "replica.fetch.max.bytes" 10485760
+  "default.replication.factor" $rf
+  "min.insync.replicas" $minIsr
+  "offsets.topic.replication.factor" $rf
+  "transaction.state.log.replication.factor" $rf
+  "transaction.state.log.min.isr" $minIsr -}}
+{{- if ($cc.enabled | default false) -}}
+{{- $_ := set $brokerDefaults "cruise.control.metrics.topic.replication.factor" $rf -}}
+{{- $_ := set $brokerDefaults "cruise.control.metrics.topic.min.insync.replicas" $minIsr -}}
+{{- end -}}
+{{- $userKafkaCfg := .Values.kafka.config | default dict -}}
+{{- $brokerConfig := include "posthog.mergeDict" (dict "base" $brokerDefaults "override" $userKafkaCfg) | fromJson -}}
+{{- if and (hasKey $brokerConfig "message.max.bytes") (not (and (hasKey $userKafkaCfg "replica.fetch.max.bytes") (not (kindIs "invalid" (index $userKafkaCfg "replica.fetch.max.bytes"))))) -}}
+{{- $msgMaxStr := trim (include "posthog.scalarString" (index $brokerConfig "message.max.bytes")) -}}
+{{- if regexMatch "^[0-9]+$" $msgMaxStr -}}
+{{- $msgMaxDigits := regexReplaceAll "^0+" $msgMaxStr "" -}}
+{{- $msgMaxInt := int64 (default "0" $msgMaxDigits) -}}
+{{- if gt $msgMaxInt 10485760 -}}
+{{- $_ := set $brokerConfig "replica.fetch.max.bytes" $msgMaxInt -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $rackKey := trim (toString (dig "rack" "topologyKey" "" .Values.kafka | default "")) -}}
+{{- $rebalanceTemplate := include "posthog.name" (dict "root" . "component" "kafka-rebalance-template") -}}
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: {{ .Release.Name | quote }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "kafka") | nindent 4 }}
+spec:
+  kafka:
+    version: {{ .Values.kafka.version | quote }}
+    metadataVersion: {{ .Values.kafka.metadataVersion | quote }}
+    image: {{ include "posthog.image" (dict "root" . "key" "kafka") | quote }}
+    {{- with $rackKey }}
+    rack:
+      topologyKey: {{ . | quote }}
+    {{- end }}
+    listeners:
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+    config:
+      {{- toYaml $brokerConfig | nindent 6 }}
+    {{- if eq (include "posthog.exportersEnabled" .) "true" }}
+    metricsConfig:
+      type: strimziMetricsReporter
+      {{- with (dig "metrics" "allowList" list .Values.kafka) }}
+      values:
+        allowList:
+          {{- toYaml . | nindent 10 }}
+      {{- end }}
+    {{- end }}
+    {{- $kfPdb := include "posthog.trimDict" (include "posthog.compactDict" .Values.kafka.podDisruptionBudget | fromJson) | fromJson }}
+    {{- with $kfPdb }}
+    template:
+      podDisruptionBudget: {{ . | toJson }}
+    {{- end }}
+  entityOperator:
+    {{- $toResources := include "posthog.cleanResources" (dict "resources" ($to.resources | default dict)) | fromJson }}
+    {{- with $toResources }}
+    topicOperator:
+      resources: {{ . | toJson }}
+    {{- else }}
+    topicOperator: {}
+    {{- end }}
+    template:
+      pod:
+        {{- include "posthog.kafkaPod" (dict "root" . "scope" $eo) | nindent 8 }}
+  {{- if ($cc.enabled | default false) }}
+  cruiseControl:
+    {{- $ccDefaults := dict "sample.store.topic.replication.factor" $rf }}
+    {{- if not $rackKey }}
+    {{/* Omit RackAwareGoal when no broker rack topologyKey is configured so auto-rebalance, anomaly detection, and RF expansion succeed. */}}
+    {{- $gPkg := "com.linkedin.kafka.cruisecontrol.analyzer.goals." }}
+    {{- $hardGoals := list "ReplicaCapacityGoal" "DiskCapacityGoal" "NetworkInboundCapacityGoal" "NetworkOutboundCapacityGoal" "CpuCapacityGoal" }}
+    {{- $softGoals := list "ReplicaDistributionGoal" "DiskUsageDistributionGoal" "NetworkInboundUsageDistributionGoal" "NetworkOutboundUsageDistributionGoal" "CpuUsageDistributionGoal" "LeaderBytesInDistributionGoal" "TopicReplicaDistributionGoal" }}
+    {{- $hardFq := list }}{{- range $hardGoals }}{{- $hardFq = append $hardFq (printf "%s%s" $gPkg .) -}}{{- end }}
+    {{- $allFq := deepCopy $hardFq }}{{- range $softGoals }}{{- $allFq = append $allFq (printf "%s%s" $gPkg .) -}}{{- end }}
+    {{- $_ := set $ccDefaults "hard.goals" (join "," $hardFq) }}
+    {{- $_ := set $ccDefaults "default.goals" (join "," $allFq) }}
+    {{- $_ := set $ccDefaults "anomaly.detection.goals" (join "," (slice $hardFq 0 2)) }}
+    {{- end }}
+    {{- $ccConfig := include "posthog.mergeDict" (dict "base" $ccDefaults "override" ($cc.config | default dict)) | fromJson }}
+    {{- with $ccConfig }}
+    config:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- $ccCap := include "posthog.compactDict" $cc.brokerCapacity | fromJson }}
+    {{- with $ccCap }}
+    brokerCapacity:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- $ccResources := include "posthog.cleanResources" (dict "resources" ($cc.resources | default dict)) | fromJson }}
+    {{- with $ccResources }}
+    resources: {{ . | toJson }}
+    {{- end }}
+    {{- if ($cc.autoRebalance | default false) }}
+    autoRebalance:
+      - mode: add-brokers
+        template:
+          name: {{ $rebalanceTemplate | quote }}
+      - mode: remove-brokers
+        template:
+          name: {{ $rebalanceTemplate | quote }}
+    {{- end }}
+    template:
+      pod:
+        {{- include "posthog.kafkaPod" (dict "root" . "scope" $cc) | nindent 8 }}
+  {{- end }}
+  {{- if dig "exporter" "enabled" false .Values.kafka }}
+  kafkaExporter:
+    topicRegex: {{ default ".*" (trim (toString (.Values.kafka.exporter.topicRegex | default ""))) | quote }}
+    groupRegex: {{ default ".*" (trim (toString (.Values.kafka.exporter.groupRegex | default ""))) | quote }}
+    {{- $keResources := include "posthog.cleanResources" (dict "resources" .Values.kafka.exporter.resources) | fromJson }}
+    {{- with $keResources }}
+    resources: {{ . | toJson }}
+    {{- end }}
+    template:
+      pod:
+        {{- include "posthog.kafkaPod" (dict "root" . "scope" (.Values.kafka.exporter | default dict)) | nindent 8 }}
+  {{- end }}
+{{- range $name := list "controllers" "brokers" }}
+{{- $pool := index $.Values.kafka $name }}
+{{- $poolName := printf "kafka-%s" (trimSuffix "s" $name) }}
+{{- $poolResources := include "posthog.cleanResources" (dict "resources" $pool.resources) | fromJson }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: {{ $poolName }}
+  labels:
+    app.kubernetes.io/name: posthog
+    app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+    strimzi.io/cluster: {{ $.Release.Name | quote }}
+spec:
+  replicas: {{ int ($pool.replicas | default (ternary 3 1 (eq $name "controllers"))) }}
+  roles: [{{ ternary "controller" "broker" (eq $name "controllers") }}]
+  {{- with $poolResources }}
+  resources: {{ . | toJson }}
+  {{- end }}
+  {{- $poolJvm := include "posthog.compactDict" $pool.jvmOptions | fromJson }}
+  {{- with $poolJvm }}
+  jvmOptions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  storage:
+    {{- include "posthog.kafkaStorage" $pool.storage | nindent 4 }}
+  template:
+    pod:
+      {{- include "posthog.kafkaPod" (dict "root" $ "pool" $poolName "scope" $pool) | nindent 6 }}
+{{- end }}
+{{- if and ($cc.enabled | default false) ($cc.autoRebalance | default false) }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaRebalance
+metadata:
+  name: {{ $rebalanceTemplate | quote }}
+  labels:
+    app.kubernetes.io/name: posthog
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    strimzi.io/cluster: {{ .Release.Name | quote }}
+  annotations:
+    strimzi.io/rebalance-template: "true"
+spec:
+  skipHardGoalCheck: {{ $cc.skipHardGoalCheck | default false }}
+  {{- with $cc.goals }}
+  goals:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "kafka") | nindent 4 }}
+spec:
+  type: ExternalName
+  externalName: {{ printf "%s-kafka-bootstrap.%s.svc.%s" .Release.Name .Release.Namespace (include "posthog.clusterDomain" .) | quote }}
+  ports:
+    - {name: kafka, port: 9092, protocol: TCP}

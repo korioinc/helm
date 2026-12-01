@@ -1,0 +1,9 @@
+clickhouse--server.xml: modules/clickhouse/server.xml.tpl
+clickhouse--users.xml: modules/clickhouse/users.xml.tpl
+clickhouse--cluster.xml: modules/clickhouse/cluster.xml.tpl
+clickhouse--user_defined_function.xml: modules/clickhouse/user_defined_function.xml
+clickhouse--bootstrap.py: modules/clickhouse/bootstrap.py
+clickhouse--topology.json: modules/clickhouse/topology.json.tpl
+clickhouse--replica-role.xml: modules/clickhouse/replica-role.xml
+clickhouse--wait-for-operator.py: modules/clickhouse/wait-for-operator.py
+clickhouse--migrate.py: modules/clickhouse/migrate.py

@@ -1,0 +1,871 @@
+_rust-nonroot: &rust-nonroot
+  runAsNonRoot: true
+  runAsUser: 65534
+  runAsGroup: 65534
+
+_ro-rootfs: &ro-rootfs
+  readOnlyRootFilesystem: true
+
+_prestop: &prestop-drain
+  preStop:
+    sleep:
+      seconds: 5
+
+_rust-base: &rust-base
+  podSecurityContext: *rust-nonroot
+  securityContext: *ro-rootfs
+  waitForBootstrap: true
+
+_capture-base: &capture-base
+  <<: *rust-base
+  image: capture
+  ports: [3000]
+  metrics: {port: 3000, path: /metrics}
+  lifecycle: *prestop-drain
+  httpProbes: {port: 3000}
+
+_capture-env: &capture-env
+  ADDRESS: 0.0.0.0:3000
+  AI_MAX_EVENT_BYTES: '8388608'
+  KAFKA_INGESTION_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+  KAFKA_INGESTION_PRODUCER_METADATA_BROKER_LIST: kafka:9092
+  REDIS_URL: '@REDIS_URL@'
+  RUST_LOG: info,rdkafka=warn
+
+_property-defs-base: &property-defs-base
+  <<: *rust-base
+  image: property-defs-rs
+  ports: [3001]
+  metrics: {port: 3001, path: /metrics}
+  minReadySeconds: 10
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+  httpProbes: {port: 3001}
+
+_property-defs-env: &property-defs-env
+  BIND_HOST: 0.0.0.0
+  BIND_PORT: '3001'
+  FILTER_MODE: opt-out
+  KAFKA_HOSTS: kafka:9092
+  PERSONHOG_ADDR: http://personhog-router:50052
+  SKIP_READS: 'false'
+
+_node: &node-base
+  image: node
+  ports: [6738]
+  metrics: {port: 6738, path: /_metrics}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+  args: [node, nodejs/dist/index.js]
+  startupProbe:
+    httpGet: {path: /_health, port: 6738}
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+  readinessProbe:
+    httpGet: {path: /_ready, port: 6738}
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet: {path: /_health, port: 6738}
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 4
+  waitForBootstrap: true
+
+_django-worker-probes: &django-worker-probes
+  startupProbe:
+    httpGet: {path: /metrics, port: 8001}
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+  readinessProbe:
+    httpGet: {path: /metrics, port: 8001}
+    periodSeconds: 15
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet: {path: /metrics, port: 8001}
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 6
+
+browserless:
+  image: browserless
+  feature: browserless
+  shmSizeLimit: 512Mi
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  ports: [3000]
+  env:
+    DEBUG: -*
+    LOG_LEVEL: warn
+    TIMEOUT: '180000'
+  secretEnv:
+    TOKEN: BROWSERLESS_SECRET
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+  lifecycle: *prestop-drain
+  startupProbe:
+    tcpSocket: {port: 3000}
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 24
+  readinessProbe:
+    tcpSocket: {port: 3000}
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    tcpSocket: {port: 3000}
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 3
+capture:
+  <<: *capture-base
+  env:
+    <<: *capture-env
+    CAPTURE_MODE: events
+    CAPTURE_OUTPUT_ANALYTICS_MAIN_TOPIC: events_plugin_ingestion
+    CAPTURE_OUTPUT_ERROR_TRACKING_TOPIC: ingestion-errortracking-main
+capture-ai:
+  <<: *capture-base
+  feature: aiEvents
+  env:
+    <<: *capture-env
+    CAPTURE_MODE: ai
+    CAPTURE_OUTPUT_ANALYTICS_MAIN_TOPIC: events_plugin_ingestion_ai
+capture-logs:
+  <<: *rust-base
+  image: capture-logs
+  feature: logsMetricsTraces
+  tmpSizeLimit: 64Mi
+  ports: [4318, 8080]
+  metrics: {port: 8080, path: /metrics}
+  env:
+    BIND_HOST: 0.0.0.0
+    BIND_PORT: '4318'
+    MANAGEMENT_BIND_HOST: 0.0.0.0
+    MANAGEMENT_BIND_PORT: '8080'
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_METRICS_TOPIC: metrics_ingestion
+    KAFKA_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_TOPIC: logs_ingestion
+    RUST_BACKTRACE: '1'
+    RUST_LOG: info,rdkafka=warn
+  lifecycle: *prestop-drain
+  httpProbes: {port: 8080}
+cdp-hogflow-scheduler:
+  <<: *node-base
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  env:
+    INTERNAL_API_BASE_URL: http://web:8000
+    KAFKA_HOSTS: kafka:9092
+    OTEL_EXPORTER_OTLP_ENDPOINT: ''
+    PLUGIN_SERVER_MODE: cdp-hogflow-scheduler
+    REDIS_URL: '@REDIS_URL@'
+  secretEnv:
+    BEHAVIORAL_COHORTS_DATABASE_URL: DATABASE_URL
+    CDP_SEALED_STATE_KEYS: CDP_SEALED_STATE_KEYS
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+    INTERNAL_API_SECRET: INTERNAL_API_SECRET
+    PERSONS_DATABASE_URL: DATABASE_URL
+  lifecycle: *prestop-drain
+cdp-hogflow-matcher:
+  <<: *node-base
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  env:
+    CAPTURE_INTERNAL_URL: http://capture:3000/capture
+    CDP_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    CDP_REDIS_PORT: '@REDIS_PORT@'
+    CDP_VALKEY_HOST: '@VALKEY_HOST@'
+    CDP_VALKEY_PORT: '@VALKEY_PORT@'
+    CDP_VALKEY_TLS: '@VALKEY_TLS@'
+    INTERNAL_API_BASE_URL: http://web:8000
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_WAREHOUSE_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_WARPSTREAM_CYCLOTRON_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_WARPSTREAM_INGESTION_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    OTEL_EXPORTER_OTLP_ENDPOINT: ''
+    PERSONHOG_ADDR: personhog-router:50052
+    PERSONHOG_ENABLED: 'true'
+    PLUGIN_SERVER_MODE: cdp-hogflow-subscription-matcher
+    REDIS_URL: '@REDIS_URL@'
+    SITE_URL: '@SITE_URL@'
+  secretEnv:
+    BEHAVIORAL_COHORTS_DATABASE_URL: DATABASE_URL
+    CDP_SEALED_STATE_KEYS: CDP_SEALED_STATE_KEYS
+    CYCLOTRON_NODE_DATABASE_URL: CYCLOTRON_NODE_DATABASE_URL
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+    INTERNAL_API_SECRET: INTERNAL_API_SECRET
+    PERSONS_DATABASE_URL: DATABASE_URL
+  lifecycle: *prestop-drain
+cdp-data-warehouse-events:
+  <<: *node-base
+  feature: dataWarehouse
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  env:
+    CAPTURE_INTERNAL_URL: http://capture:3000/capture
+    CDP_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    CDP_REDIS_PORT: '@REDIS_PORT@'
+    CDP_VALKEY_HOST: '@VALKEY_HOST@'
+    CDP_VALKEY_PORT: '@VALKEY_PORT@'
+    CDP_VALKEY_TLS: '@VALKEY_TLS@'
+    INTERNAL_API_BASE_URL: http://web:8000
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_WAREHOUSE_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_WARPSTREAM_CYCLOTRON_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_WARPSTREAM_INGESTION_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    OTEL_EXPORTER_OTLP_ENDPOINT: ''
+    PERSONHOG_ADDR: personhog-router:50052
+    PERSONHOG_ENABLED: 'true'
+    PLUGIN_SERVER_MODE: cdp-data-warehouse-events
+    REDIS_URL: '@REDIS_URL@'
+    SITE_URL: '@SITE_URL@'
+  secretEnv:
+    BEHAVIORAL_COHORTS_DATABASE_URL: DATABASE_URL
+    CDP_SEALED_STATE_KEYS: CDP_SEALED_STATE_KEYS
+    CYCLOTRON_NODE_DATABASE_URL: CYCLOTRON_NODE_DATABASE_URL
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+    INTERNAL_API_SECRET: INTERNAL_API_SECRET
+    PERSONS_DATABASE_URL: DATABASE_URL
+  lifecycle: *prestop-drain
+_cymbal-s3-env: &cymbal-s3-env
+  AWS_REGION: '@OBJECT_STORAGE_REGION@'
+  OBJECT_STORAGE_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
+  OBJECT_STORAGE_BUCKET: '@OBJECT_STORAGE_BUCKET@'
+  OBJECT_STORAGE_ENDPOINT: '@OBJECT_STORAGE_ENDPOINT@'
+  OBJECT_STORAGE_FORCE_PATH_STYLE: '@OBJECT_STORAGE_FORCE_PATH_STYLE@'
+  OBJECT_STORAGE_REGION: '@OBJECT_STORAGE_REGION@'
+  RUST_LOG: info
+
+_cymbal-secrets: &cymbal-secrets
+  DATABASE_URL: DATABASE_URL
+  INTERNAL_API_SECRET: INTERNAL_API_SECRET
+  OBJECT_STORAGE_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+
+_ch-env: &ch-env
+  CLICKHOUSE_DATABASE: posthog
+  CLICKHOUSE_HOST: clickhouse-query
+  CLICKHOUSE_SECURE: 'false'
+  CLICKHOUSE_USER: app
+  CLICKHOUSE_VERIFY: 'false'
+
+_replay-s3-env: &replay-s3-env
+  SESSION_RECORDING_V2_S3_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
+  SESSION_RECORDING_V2_S3_ENDPOINT: '@OBJECT_STORAGE_ENDPOINT@'
+  SESSION_RECORDING_V2_S3_BUCKET: '@REPLAY_S3_BUCKET@'
+  SESSION_RECORDING_V2_S3_REGION: '@OBJECT_STORAGE_REGION@'
+
+cymbal:
+  <<: *rust-base
+  image: cymbal
+  feature: errorTracking
+  storageAccess: true
+  ports: [3302]
+  metrics: {port: 3302, path: /metrics}
+  env:
+    <<: *cymbal-s3-env
+    BIND_HOST: 0.0.0.0
+    BIND_PORT: '3302'
+    CYMBAL_REMOTE_RESOLUTION_HOST: cymbal-resolution-headless
+    ISSUE_BUCKETS_REDIS_URL: '@REDIS_URL@'
+    KAFKA_HOSTS: kafka:9092
+    REDIS_URL: '@REDIS_URL@'
+  secretEnv: *cymbal-secrets
+  lifecycle: *prestop-drain
+  httpProbes: {port: 3302}
+cymbal-resolution:
+  <<: *rust-base
+  image: cymbal
+  feature: errorTracking
+  storageAccess: true
+  headlessService: true
+  ports:
+  - {name: p50061, containerPort: 50061, appProtocol: kubernetes.io/h2c}
+  - 9101
+  metrics: {port: 9101, path: /metrics}
+  env:
+    <<: *cymbal-s3-env
+    CYMBAL_MODE: resolution
+    GRPC_ADDRESS: 0.0.0.0:50061
+    METRICS_PORT: '9101'
+  secretEnv: *cymbal-secrets
+  lifecycle: *prestop-drain
+  httpProbes: {port: 9101}
+cymbal-notifications:
+  <<: *rust-base
+  image: cymbal
+  feature: errorTracking
+  ports: [9102]
+  metrics: {port: 9102, path: /metrics}
+  env:
+    CYMBAL_MODE: notifications
+    ERROR_TRACKING_LIFECYCLE_TASK_QUEUE: general-purpose-task-queue
+    ERROR_TRACKING_NOTIFICATIONS_RATE_LIMIT_REDIS_URL: '@REDIS_URL@'
+    KAFKA_HOSTS: kafka:9092
+    METRICS_PORT: '9102'
+    RUST_LOG: info
+    TEMPORAL_HOST: '@TEMPORAL_HOST@'
+    TEMPORAL_INSECURE: '@TEMPORAL_INSECURE@'
+    TEMPORAL_NAMESPACE: '@TEMPORAL_NAMESPACE@'
+    TEMPORAL_PORT: '@TEMPORAL_PORT@'
+  secretEnv:
+    TEMPORAL_SECRET_KEY: SECRET_KEY
+  lifecycle: *prestop-drain
+  httpProbes: {port: 9102}
+feature-flags:
+  <<: *rust-base
+  image: feature-flags
+  storageAccess: true
+  ports: [3001]
+  metrics: {port: 3001, path: /metrics}
+  env:
+    ADDRESS: 0.0.0.0:3001
+    COOKIELESS_REDIS_HOST: '@REDIS_URL_HOST@'
+    COOKIELESS_REDIS_PORT: '@REDIS_PORT@'
+    ENABLE_METRICS: 'true'
+    FLAGS_BILLING_COUNTERS_ENABLED: 'false'
+    MAXMIND_DB_PATH: /share/GeoLite2-City.mmdb
+    OBJECT_STORAGE_BUCKET: '@OBJECT_STORAGE_BUCKET@'
+    OBJECT_STORAGE_ENDPOINT: '@S3_PATH_STYLE_ENDPOINT@'
+    OBJECT_STORAGE_REGION: '@OBJECT_STORAGE_REGION@'
+    REDIS_URL: '@REDIS_URL@'
+    RUST_LOG: info
+    AWS_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
+    AWS_REGION: '@OBJECT_STORAGE_REGION@'
+  secretEnv:
+    AWS_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+    BEHAVIORAL_COHORTS_READ_DATABASE_URL: DATABASE_URL
+    INTERNAL_REQUEST_TOKEN: INTERNAL_REQUEST_TOKEN
+    PERSONS_READ_DATABASE_URL: DATABASE_URL
+    PERSONS_WRITE_DATABASE_URL: DATABASE_URL
+    READ_DATABASE_URL: DATABASE_URL
+    SECRET_KEY: SECRET_KEY
+    WRITE_DATABASE_URL: DATABASE_URL
+  lifecycle: *prestop-drain
+  httpProbes: {port: 3001, startupPath: /_startup}
+  geoip: true
+hypercache-server:
+  <<: *rust-base
+  image: hypercache-server
+  storageAccess: true
+  ports: [3002]
+  metrics: {port: 3002, path: /metrics}
+  env:
+    ADDRESS: 0.0.0.0:3002
+    ENABLE_METRICS: 'true'
+    OBJECT_STORAGE_BUCKET: '@OBJECT_STORAGE_BUCKET@'
+    OBJECT_STORAGE_ENDPOINT: '@S3_PATH_STYLE_ENDPOINT@'
+    OBJECT_STORAGE_REGION: '@OBJECT_STORAGE_REGION@'
+    REDIS_URL: '@REDIS_URL@'
+    RUST_LOG: info
+    AWS_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
+    AWS_REGION: '@OBJECT_STORAGE_REGION@'
+  secretEnv:
+    AWS_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+  lifecycle: *prestop-drain
+  httpProbes: {port: 3002}
+ingestion-error-tracking:
+  <<: *node-base
+  feature: errorTracking
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  env:
+    CDP_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    CDP_REDIS_PORT: '@REDIS_PORT@'
+    ERROR_TRACKING_CYMBAL_BASE_URL: '@CYMBAL_BASE_URL@'
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    PERSONHOG_ADDR: personhog-router:50052
+    PERSONHOG_ENABLED: 'true'
+    PLUGIN_SERVER_MODE: ingestion-errortracking
+    REDIS_URL: '@REDIS_URL@'
+    SITE_URL: '@SITE_URL@'
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+  geoip: true
+ingestion-general:
+  <<: *node-base
+  storageAccessFeature: aiEvents
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 4Gi}
+  env:
+    <<: *ch-env
+    AI_BLOB_OFFLOAD_TEAMS: '*'
+    AI_BLOB_S3_BUCKET: '@AI_BLOB_S3_BUCKET@'
+    AI_BLOB_S3_ENDPOINT: '@S3_PATH_STYLE_ENDPOINT@'
+    AI_BLOB_S3_PREFIX: aio/
+    AI_BLOB_S3_REGION: '@OBJECT_STORAGE_REGION@'
+    CAPTURE_INTERNAL_URL: http://capture:3000/capture
+    CDP_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    CDP_REDIS_PORT: '@REDIS_PORT@'
+    COOKIELESS_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    COOKIELESS_REDIS_PORT: '@REDIS_PORT@'
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    PERSONHOG_ADDR: personhog-router:50052
+    PERSONHOG_ENABLED: 'true'
+    PLUGIN_SERVER_MODE: ingestion-v2-combined
+    REDIS_URL: '@REDIS_URL@'
+    SITE_URL: '@SITE_URL@'
+    AI_BLOB_S3_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
+  secretEnv:
+    AI_BLOB_S3_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+    BEHAVIORAL_COHORTS_DATABASE_URL: DATABASE_URL
+    CLICKHOUSE_PASSWORD: CLICKHOUSE_APP_PASSWORD
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+    PERSONS_DATABASE_URL: DATABASE_URL
+  geoip: true
+ingestion-logs:
+  <<: *node-base
+  feature: logsMetricsTraces
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  env:
+    CDP_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    CDP_REDIS_PORT: '@REDIS_PORT@'
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_WARPSTREAM_INGESTION_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_WARPSTREAM_LOGS_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    LOGS_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    LOGS_REDIS_PORT: '@REDIS_PORT@'
+    LOGS_REDIS_TLS: '@REDIS_TLS@'
+    PLUGIN_SERVER_MODE: ingestion-logs
+    REDIS_URL: '@REDIS_URL@'
+    SITE_URL: '@SITE_URL@'
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+ingestion-metrics:
+  <<: *node-base
+  feature: logsMetricsTraces
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  env:
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_WARPSTREAM_INGESTION_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_WARPSTREAM_METRICS_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    METRICS_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    METRICS_REDIS_PORT: '@REDIS_PORT@'
+    METRICS_REDIS_TLS: '@REDIS_TLS@'
+    PLUGIN_SERVER_MODE: ingestion-metrics
+    REDIS_URL: '@REDIS_URL@'
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+ingestion-sessionreplay:
+  <<: *node-base
+  feature: sessionReplay
+  storageAccess: true
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 4Gi}
+  env:
+    <<: *replay-s3-env
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_INGESTION_SESSIONREPLAY_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    PLUGIN_SERVER_MODE: recordings-blob-ingestion-v2
+    REDIS_URL: '@REDIS_URL@'
+    SESSION_RECORDING_V2_S3_TIMEOUT_MS: '120000'
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+    SESSION_RECORDING_V2_S3_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+ingestion-traces:
+  <<: *node-base
+  feature: logsMetricsTraces
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  env:
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_WARPSTREAM_INGESTION_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_WARPSTREAM_LOGS_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    PLUGIN_SERVER_MODE: ingestion-traces
+    REDIS_URL: '@REDIS_URL@'
+    TRACES_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    TRACES_REDIS_PORT: '@REDIS_PORT@'
+    TRACES_REDIS_TLS: '@REDIS_TLS@'
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+livestream:
+  <<: *rust-base
+  image: livestream
+  feature: livestream
+  ports: [8080]
+  metrics: {port: 8080, path: /metrics}
+  secretEnv:
+    LIVESTREAM_AUTHORIZATION_SIGNING_KEYS: LIVESTREAM_AUTHORIZATION_SIGNING_KEYS
+    LIVESTREAM_JWT_SECRET: SECRET_KEY
+  configFiles:
+  - key: livestream.yaml
+    mountPath: /configs/configs.yml
+  lifecycle: *prestop-drain
+  httpProbes: {port: 8080, startupPath: /metrics, readinessPath: /metrics, livenessPath: /metrics}
+  geoip: true
+plugins:
+  <<: *node-base
+  storageAccess: true
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 4Gi}
+  env:
+    <<: *ch-env
+    CAPTURE_INTERNAL_URL: http://capture:3000/capture
+    CDP_DLQ_ENABLED: 'true'
+    CDP_EMAIL_ATTACHMENTS_S3_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
+    CDP_EMAIL_ATTACHMENTS_S3_BUCKET: '@OBJECT_STORAGE_BUCKET@'
+    CDP_EMAIL_ATTACHMENTS_S3_ENDPOINT: '@S3_PATH_STYLE_ENDPOINT@'
+    CDP_EMAIL_ATTACHMENTS_S3_PREFIX: email-attachments
+    CDP_EMAIL_ATTACHMENTS_S3_PUBLIC_ENDPOINT: '@S3_PATH_STYLE_PUBLIC_ENDPOINT@'
+    CDP_EMAIL_ATTACHMENTS_S3_REGION: '@OBJECT_STORAGE_REGION@'
+    CDP_EMAIL_ATTACHMENTS_VALKEY_HOST: '@VALKEY_HOST@'
+    CDP_EMAIL_ATTACHMENTS_VALKEY_PORT: '@VALKEY_PORT@'
+    CDP_EMAIL_ATTACHMENTS_VALKEY_TLS: '@VALKEY_TLS@'
+    CDP_EMAIL_TRACKING_URL: '@SITE_URL@'
+    CDP_FREQUENCY_CAP_VALKEY_HOST: '@VALKEY_HOST@'
+    CDP_FREQUENCY_CAP_VALKEY_PORT: '@VALKEY_PORT@'
+    CDP_FREQUENCY_CAP_VALKEY_TLS: '@VALKEY_TLS@'
+    CDP_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    CDP_REDIS_PORT: '@REDIS_PORT@'
+    CDP_VALKEY_HOST: '@VALKEY_HOST@'
+    CDP_VALKEY_PORT: '@VALKEY_PORT@'
+    CDP_VALKEY_TLS: '@VALKEY_TLS@'
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_WAREHOUSE_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_WARPSTREAM_CYCLOTRON_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_WARPSTREAM_INGESTION_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    LOGS_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    LOGS_REDIS_PORT: '@REDIS_PORT@'
+    LOGS_REDIS_TLS: '@REDIS_TLS@'
+    OTEL_EXPORTER_OTLP_ENDPOINT: ''
+    PERSONHOG_ADDR: personhog-router:50052
+    PERSONHOG_ENABLED: 'true'
+    REDIS_URL: '@REDIS_URL@'
+    SES_RATE_LIMITER_VALKEY_HOST: '@VALKEY_HOST@'
+    SES_RATE_LIMITER_VALKEY_PORT: '@VALKEY_PORT@'
+    SES_RATE_LIMITER_VALKEY_TLS: '@VALKEY_TLS@'
+    SITE_URL: '@SITE_URL@'
+    TEMPORAL_HOST: '@TEMPORAL_HOST@'
+    TEMPORAL_NAMESPACE: '@TEMPORAL_NAMESPACE@'
+    TEMPORAL_PORT: '@TEMPORAL_PORT@'
+    TRACES_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    TRACES_REDIS_PORT: '@REDIS_PORT@'
+    TRACES_REDIS_TLS: '@REDIS_TLS@'
+    INTERNAL_API_BASE_URL: http://web:8000
+    UV_THREADPOOL_SIZE: '128'
+  secretEnv:
+    BEHAVIORAL_COHORTS_DATABASE_URL: DATABASE_URL
+    CDP_EMAIL_ATTACHMENTS_S3_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+    CDP_SEALED_STATE_KEYS: CDP_SEALED_STATE_KEYS
+    CLICKHOUSE_PASSWORD: CLICKHOUSE_APP_PASSWORD
+    CONVERSATIONS_TICKETS_JWT_SECRET: CONVERSATIONS_TICKETS_JWT_SECRET
+    CUSTOMER_ANALYTICS_ACCOUNTS_JWT_SECRET: CUSTOMER_ANALYTICS_ACCOUNTS_JWT_SECRET
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+    PERSONS_DATABASE_URL: DATABASE_URL
+    SECRET_KEY: SECRET_KEY
+    TASKS_CREATE_JWT_SECRET: TASKS_CREATE_JWT_SECRET
+    TEMPORAL_SECRET_KEY: SECRET_KEY
+    CYCLOTRON_NODE_DATABASE_URL: CYCLOTRON_NODE_DATABASE_URL
+    INTERNAL_API_SECRET: INTERNAL_API_SECRET
+    WORKFLOW_ADD_TO_STATIC_COHORT_JWT_SECRET: WORKFLOW_ADD_TO_STATIC_COHORT_JWT_SECRET
+    WORKFLOW_CLASSIFY_JWT_SECRET: WORKFLOW_CLASSIFY_JWT_SECRET
+    WORKFLOW_MESSAGE_OPT_OUT_JWT_SECRET: WORKFLOW_MESSAGE_OPT_OUT_JWT_SECRET
+    WORKFLOW_SCOUT_RUN_JWT_SECRET: WORKFLOW_SCOUT_RUN_JWT_SECRET
+    WORKFLOW_VISION_REQUEST_JWT_SECRET: WORKFLOW_VISION_REQUEST_JWT_SECRET
+    WORKFLOWS_CANCEL_JWT_SECRET: WORKFLOWS_CANCEL_JWT_SECRET
+    WORKFLOWS_RESCHEDULE_JWT_SECRET: WORKFLOWS_RESCHEDULE_JWT_SECRET
+    WORKFLOWS_STEP_RESUME_JWT_SECRET: WORKFLOWS_STEP_RESUME_JWT_SECRET
+    WORKFLOWS_TRANSACTIONAL_EMAIL_JWT_SECRET: WORKFLOWS_TRANSACTIONAL_EMAIL_JWT_SECRET
+  lifecycle: *prestop-drain
+  geoip: true
+property-defs-ai:
+  <<: *property-defs-base
+  feature: aiEvents
+  env:
+    <<: *property-defs-env
+    KAFKA_CONSUMER_GROUP: property-defs-ai
+    KAFKA_CONSUMER_TOPIC: clickhouse_ai_events_json
+property-defs-rs:
+  <<: *property-defs-base
+  env: *property-defs-env
+caddy-proxy:
+  image: caddy-proxy
+  tmpSizeLimit: 64Mi
+  ports:
+  - {name: p80, containerPort: 8080, servicePort: 80}
+  - {name: p8081, containerPort: 8081, servicePort: 8081, localWarehouseOnly: true}
+  command: [caddy]
+  args: [run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+  env:
+    XDG_CONFIG_HOME: /tmp/caddy-config
+    XDG_DATA_HOME: /tmp/caddy-data
+  configFiles:
+  - key: Caddyfile
+    mountPath: /etc/caddy/Caddyfile
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+  securityContext: *ro-rootfs
+  lifecycle: *prestop-drain
+  readinessProbe:
+    httpGet: {path: /_caddy/health, port: 8080}
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet: {path: /_caddy/health, port: 8080}
+    initialDelaySeconds: 15
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 3
+recording-api:
+  <<: *node-base
+  feature: sessionReplay
+  storageAccess: true
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  env:
+    <<: [*ch-env, *replay-s3-env]
+    PLUGIN_SERVER_MODE: recording-api
+    REDIS_URL: '@REDIS_URL@'
+    SESSION_RECORDING_API_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    SESSION_RECORDING_API_REDIS_PORT: '@REDIS_PORT@'
+  secretEnv:
+    CLICKHOUSE_PASSWORD: CLICKHOUSE_APP_PASSWORD
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+    INTERNAL_API_SECRET: INTERNAL_API_SECRET
+    RECORDING_API_JWT_SECRET: RECORDING_API_JWT_SECRET
+    SESSION_RECORDING_V2_S3_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+  lifecycle: *prestop-drain
+recording-rasterizer:
+  image: recording-rasterizer
+  feature: sessionReplay
+  replicas: 0
+  storageAccess: true
+  tmpSizeLimit: 1Gi
+  shmSizeLimit: 512Mi
+  terminationGracePeriodSeconds: 120
+  ports: [6738]
+  metrics: {port: 6738, path: /_metrics}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 4Gi}
+  env:
+    AWS_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
+    AWS_REGION: '@OBJECT_STORAGE_REGION@'
+    METRICS_PORT: '6738'
+    RASTERIZER_USE_PROXY: 'false'
+    RECORDING_API_BASE_URL: http://recording-api:6738
+    SITE_URL: '@SITE_URL@'
+    TEMPORAL_HOST: '@TEMPORAL_HOST@'
+    TEMPORAL_NAMESPACE: '@TEMPORAL_NAMESPACE@'
+    TEMPORAL_PORT: '@TEMPORAL_PORT@'
+    TEMPORAL_TASK_QUEUE: rasterization-task-queue
+    TMPDIR: /tmp
+    VIDEO_EXPORT_OBJECT_STORAGE_ENDPOINT: '@S3_PATH_STYLE_ENDPOINT@'
+    VIDEO_EXPORT_OBJECT_STORAGE_REGION: '@OBJECT_STORAGE_REGION@'
+  secretEnv:
+    AWS_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+    TEMPORAL_SECRET_KEY: SECRET_KEY
+  lifecycle: *prestop-drain
+  startupProbe:
+    httpGet: {path: /_health, port: 6738}
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+  readinessProbe:
+    httpGet: {path: /_ready, port: 6738}
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet: {path: /_health, port: 6738}
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 4
+  waitForBootstrap: true
+replay-capture:
+  <<: *capture-base
+  feature: sessionReplay
+  env:
+    <<: *capture-env
+    CAPTURE_MODE: recordings
+    CAPTURE_OUTPUT_SESSION_REPLAY_MAIN_TOPIC: session_recording_snapshot_item_events
+temporal-django-worker:
+  <<: *django-worker-probes
+  image: posthog
+  django: application
+  storageAccess: true
+  minReadySeconds: 10
+  terminationGracePeriodSeconds: 360
+  podSecurityContext: &django-nonroot
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+  resources:
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {memory: 6Gi}
+  ports: [8001]
+  metrics: {port: 8001, path: /metrics}
+  args: [./bin/temporal-django-worker]
+  env: &django-worker-env
+    BROWSERLESS_CDP_URL: ws://browserless:3000
+    DISABLE_SECURE_SSL_REDIRECT: 'true'
+    HEATMAP_BROWSERLESS_SCREENSHOT_COOKIES_ENABLED: 'false'
+    HEATMAP_BROWSERLESS_URL: http://browserless:3000
+  secretEnv: &django-worker-secrets
+    BROWSERLESS_TOKEN: BROWSERLESS_SECRET
+    HEATMAP_BROWSERLESS_TOKEN: BROWSERLESS_SECRET
+  waitForBootstrap: true
+temporal-worker-llma-evals:
+  <<: *django-worker-probes
+  image: posthog
+  feature: aiEvents
+  django: application
+  storageAccess: true
+  minReadySeconds: 10
+  terminationGracePeriodSeconds: 360
+  podSecurityContext: *django-nonroot
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 3Gi}
+  ports: [8001]
+  metrics: {port: 8001, path: /metrics}
+  args: [./bin/temporal-django-worker, --task-queue, llm-analytics-evals-task-queue]
+  env:
+    DISABLE_SECURE_SSL_REDIRECT: 'true'
+    TEMPORAL_PRELOAD_ALL_DATA_IMPORT_SOURCES: 'false'
+    TEMPORAL_TASK_QUEUE: llm-analytics-evals-task-queue
+    TEMPORAL_USE_SINGLE_TASK_QUEUE: 'true'
+  waitForBootstrap: true
+warehouse-load-worker:
+  image: posthog
+  feature: dataWarehouse
+  django: common
+  storageAccess: true
+  terminationGracePeriodSeconds: 600
+  podSecurityContext: *django-nonroot
+  resources:
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {memory: 6Gi}
+  ports:
+  - {name: health, containerPort: 8080, service: false}
+  args: [python, manage.py, run_warehouse_sources_load, --max-concurrency, '1']
+  env:
+    DISABLE_SECURE_SSL_REDIRECT: 'true'
+  waitForBootstrap: true
+  startupProbe:
+    httpGet: {path: /_liveness, port: 8080}
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+  readinessProbe:
+    httpGet: {path: /_liveness, port: 8080}
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet: {path: /_liveness, port: 8080}
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 4
+web:
+  image: posthog
+  django: web
+  storageAccess: true
+  waitForBootstrap: true
+  resources:
+    requests: {cpu: 500m, memory: 4Gi}
+    limits: {memory: 8Gi}
+  ports: [8000, 8001]
+  metrics: {port: 8001, path: /metrics}
+  # Upstream ./bin/docker-server drops from root to nobody:nogroup via setpriv --clear-groups.
+  securityContext:
+    capabilities:
+      add: [SETUID, SETGID]
+  args: [./bin/docker-server]
+  env:
+    BROWSERLESS_CDP_URL: ws://browserless:3000
+    CSP_REPORT_ENDPOINT: ''
+    DISABLE_SECURE_SSL_REDIRECT: 'true'
+    FLAGS_BILLING_COUNTERS_ENABLED: 'false'
+    GRANIAN_WORKERS: '2'
+    HEATMAP_BROWSERLESS_SCREENSHOT_COOKIES_ENABLED: 'false'
+    HEATMAP_BROWSERLESS_URL: http://browserless:3000
+    LIVESTREAM_HOST: '@LIVESTREAM_HOST@'
+    POSTHOG_GRANIAN_SHARED_SOCKET: 'true'
+  secretEnv:
+    BROWSERLESS_TOKEN: BROWSERLESS_SECRET
+    HEATMAP_BROWSERLESS_TOKEN: BROWSERLESS_SECRET
+  lifecycle: *prestop-drain
+  startupProbe:
+    httpGet: {path: /_livez, port: 8000}
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+  readinessProbe:
+    httpGet: {path: '/_readyz?role=web', port: 8000}
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet: {path: /_livez, port: 8000}
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 4
+celery-worker:
+  <<: *django-worker-probes
+  image: posthog
+  django: application
+  storageAccess: true
+  minReadySeconds: 10
+  terminationGracePeriodSeconds: 1230
+  podSecurityContext: *django-nonroot
+  resources:
+    requests: {cpu: 500m, memory: 3Gi}
+    limits: {memory: 6Gi}
+  ports: [8001]
+  metrics: {port: 8001, path: /metrics}
+  args: [./bin/docker-worker-celery]
+  env:
+    <<: *django-worker-env
+    WEB_CONCURRENCY: '2'
+  secretEnv: *django-worker-secrets
+  waitForBootstrap: true
+celery-beat:
+  image: posthog
+  django: beat
+  minReadySeconds: 15
+  podSecurityContext: *django-nonroot
+  resources:
+    requests: {cpu: 100m, memory: 1536Mi}
+    limits: {memory: 3Gi}
+  args: [./bin/docker-worker-beat]
+  waitForBootstrap: true

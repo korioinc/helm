@@ -1,0 +1,667 @@
+# Official upstream image pins. Changing image.tag updates Django, workers, migrations, and UDF assets.
+# Node and Rust services have separate upstream builds; update images as a tested bundle.
+# A nonempty digest takes precedence over tag. Clear digest when switching tags.
+image:
+  repository: ghcr.io/posthog/posthog
+  tag: 2a33e8053920b261270ec1b01bd764f4cb89e47e
+  digest: ''
+
+images:
+  sqlx-migrate:
+    repository: ghcr.io/posthog/posthog/sqlx-migrate
+    tag: sha-a49d480
+    digest: ''
+  browserless:
+    repository: ghcr.io/browserless/chromium
+    tag: v2.51.2
+    digest: sha256:79a37927bdd235c8f5a299a8846c37e946c3505dff2562ece3922d4562d016a3
+  capture:
+    repository: ghcr.io/posthog/posthog/capture
+    tag: sha-a49d480
+    digest: ''
+  capture-logs:
+    repository: ghcr.io/posthog/posthog/capture-logs
+    tag: sha-a49d480
+    digest: ''
+  clickhouse:
+    repository: ghcr.io/posthog/clickhouse-posthog
+    tag: 26.9.5.2-posthog-c73aad4ad67d
+    digest: sha256:feac30bb98c5e66f70c88ecfa2669018ac96d251c1ac54960177500970543138
+  cymbal:
+    repository: ghcr.io/posthog/posthog/cymbal
+    tag: sha-8f9d9a8
+    digest: ''
+  postgres:
+    repository: postgres
+    tag: "18.7"
+    digest: sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+  etcd:
+    repository: quay.io/coreos/etcd
+    tag: v3.6.8
+    digest: sha256:b88bf32c663e2599bd3742ded6cd9106431288528c0d2c9425fb03f348f59419
+  feature-flags:
+    repository: ghcr.io/posthog/posthog/feature-flags
+    tag: sha-c60d921
+    digest: ''
+  hypercache-server:
+    repository: ghcr.io/posthog/posthog/hypercache-server
+    tag: sha-a49d480
+    digest: ''
+  node:
+    repository: ghcr.io/posthog/posthog-node
+    tag: 9cff6cbe8cf3ad3608e60c1fc4772508dc415a06
+    digest: ''
+  kafka:
+    repository: quay.io/strimzi/kafka
+    tag: 1.3.1-kafka-4.3.2
+    digest: sha256:9cea505e434a53cea40941d2c6e9aa5896792fe9c9380feb1d7adea3867a3a0b
+  livestream:
+    repository: ghcr.io/posthog/posthog/livestream
+    tag: sha-fb73e314913e79efd10f7291669ab9ac19a05bbc
+    digest: ''
+  rustfs:
+    repository: rustfs/rustfs
+    tag: '1.0.6'
+    digest: sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+  personhog-changelog-relay:
+    repository: ghcr.io/posthog/posthog/personhog-changelog-relay
+    tag: sha-a49d480
+    digest: ''
+  personhog-identity:
+    repository: ghcr.io/posthog/posthog/personhog-identity
+    tag: sha-a49d480
+    digest: ''
+  personhog-leader:
+    repository: ghcr.io/posthog/posthog/personhog-leader
+    tag: sha-a49d480
+    digest: ''
+  personhog-publisher:
+    repository: ghcr.io/posthog/posthog/personhog-publisher
+    tag: sha-a49d480
+    digest: ''
+  personhog-replica:
+    repository: ghcr.io/posthog/posthog/personhog-replica
+    tag: sha-a49d480
+    digest: ''
+  personhog-router:
+    repository: ghcr.io/posthog/posthog/personhog-router
+    tag: sha-a49d480
+    digest: ''
+  personhog-writer:
+    repository: ghcr.io/posthog/posthog/personhog-writer
+    tag: sha-a49d480
+    digest: ''
+  property-defs-rs:
+    repository: ghcr.io/posthog/posthog/property-defs-rs
+    tag: sha-a49d480
+    digest: ''
+  recording-rasterizer:
+    repository: ghcr.io/posthog/posthog-recording-rasterizer
+    tag: 9cff6cbe8cf3ad3608e60c1fc4772508dc415a06
+    digest: ''
+  caddy-proxy:
+    repository: caddy
+    tag: 2.11.9
+    digest: sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+  redis:
+    repository: redis
+    tag: 7.2.17-alpine
+    digest: sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+  temporal:
+    repository: temporalio/auto-setup
+    tag: 1.26.2
+    digest: sha256:e9245820522233ec6a59ad69c6512ae4450705ee02bf6894fc61ba13b238c1c0
+  valkey:
+    repository: valkey/valkey
+    tag: 8.1.11-alpine
+    digest: sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a
+  keeper:
+    repository: clickhouse/clickhouse-keeper
+    tag: 26.9.5.2
+    digest: sha256:367f3f6a113e14046a547f7ffb962d70a2fc281379d59869aa718ab372c020cf
+
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Cluster DNS domain used to construct internal FQDN Service names.
+# For custom domains, set Strimzi's kubernetesServiceDnsDomain to the same value.
+clusterDomain: cluster.local
+
+# Required public URL (e.g. https://posthog.example.com; optional :port and http:// for local dev).
+siteUrl: ''
+
+# Supply existingSecret for GitOps-pure, externally managed credentials.
+# Leave empty to have Helm generate and keep <release>-runtime.
+auth:
+  existingSecret: ''
+
+# Optional GitOps guardrails (recommended for ArgoCD / Flux).
+gitops:
+  # When true, helm template fails unless both auth.existingSecret and clickhouse.existingStateSecret are set.
+  requireExternalSecrets: false
+
+# Security compatibility switches.
+security:
+  # When true, omits chart-default fixed runAsUser/runAsGroup/fsGroup on Pods and initContainers.
+  # Requires a cluster admission mutator (such as OpenShift restricted-v2 SCC) that injects a non-zero
+  # runAsUser (image: posthog defaults to USER root).
+  # Note: OpenShift restricted-v2 also rejects capabilities.add ([SETUID, SETGID] on web and chown caps on bundled
+  # postgres-db/redis), and bundled temporal/browserless require their image UIDs (1000/999); upstream ./bin/docker-server
+  # runs setpriv unconditionally, so dropping SETUID/SETGID on web also requires overriding workloads.web.args (or granting
+  # web a dedicated SETUID/SETGID SCC), and preferring external Postgres/Redis/Temporal with features.browserless.enabled: false.
+  omitFixedUidGid: false
+
+# Annotations applied to cloud-storage ServiceAccounts (<release>-app-storage and <release>-migration,
+# e.g. eks.amazonaws.com/role-arn for AWS IRSA; PostHog S3 clients use AWS SigV4, so GCS XML API needs HMAC keys or an S3 proxy rather than GKE Workload Identity).
+# Non-storage workloads use <release>-migration-wait without these annotations.
+serviceAccount:
+  annotations: {}
+
+# Optional product feature toggles. Disabling a feature omits its dedicated Deployments,
+# Services, HPAs, PDBs, ServiceMonitors, and Caddy routes to save cluster memory and CPU
+# (KafkaTopic CRs and RustFS buckets are intentionally kept so ClickHouse Kafka tables and migration Job hashes stay stable).
+features:
+  sessionReplay:
+    enabled: true
+  errorTracking:
+    enabled: true
+  logsMetricsTraces:
+    enabled: true
+  aiEvents:
+    enabled: true
+  dataWarehouse:
+    enabled: true
+  livestream:
+    enabled: true
+  browserless:
+    enabled: true
+
+# Global Pod scheduling, security baseline, and default container resource profile.
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations: []
+priorityClassName: ''
+# Global Deployment.metadata.annotations applied across Helm-managed Deployments (e.g. Stakater Reloader; does not alter migration Job hashes).
+deploymentAnnotations: {}
+# Bounded ReplicaSet history per Deployment (set null to use Kubernetes default 10).
+revisionHistoryLimit: 3
+# Global Pod annotations applied across workloads, migration/lifecycle Jobs, etcd-defrag, ClickHouseCluster, KeeperCluster, and Strimzi Kafka pods (e.g. service-mesh config; for targeted app secret rotation prefer workloads.<svc>.podAnnotations or deploymentAnnotations so Kafka/ClickHouse/data stores do not roll simultaneously).
+podAnnotations: {}
+# Global PodSecurityContext merged onto workload defaults (set fsGroup: null to strip module-default fsGroup on NFS/EFS root_squash volumes and switch runtime-secrets to 0444).
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 2Gi
+
+# Ingress, Gateway API HTTPRoute, and proxy trust. TLS Secrets are provisioned outside this chart.
+ingress:
+  enabled: false
+  className: ''
+  # Defaults to siteUrl host when empty; set explicitly for CDN origin hosts.
+  host: ''
+  annotations: {}
+  # Optional; leave empty when TLS is terminated via controller annotations (e.g. AWS ALB ACM / GKE ManagedCertificate).
+  tlsSecretName: ''
+  # :8081 serves forwarded HTTPS (X-Forwarded-Proto: https) directly only when caddy-proxy.trustedProxyCIDRs is non-empty (required to avoid 307 redirect loops on /data-warehouse and /data-warehouse/* on host-merging Ingress controllers such as ingress-nginx); HTTP-only routing (Traefik router.entrypoints: web / Gateway API sectionName: http) remains recommended where supported.
+  warehouseHttp:
+    enabled: false
+    annotations: {}
+
+# Optional Kubernetes Gateway API (gateway.networking.k8s.io/v1) HTTPRoute alternative to Ingress.
+httpRoute:
+  enabled: false
+  parentRefs: []
+  hostnames: []
+  annotations: {}
+  timeouts: {}
+  livestreamTimeouts: {}
+  warehouseHttpRedirect:
+    enabled: false
+    parentRefs: []
+    annotations: {}
+
+caddy-proxy:
+  # Explicit verified proxy CIDRs. Empty uses the direct peer IP.
+  trustedProxyCIDRs: []
+  service:
+    # Switching an existing LoadBalancer/NodePort Service back to ClusterIP requires clearing its
+    # allocated nodePort or recreating the Service (Kubernetes rejects patching it directly with HTTP 422).
+    type: ClusterIP
+    annotations: {}
+    # Optional Service.spec.externalTrafficPolicy ('Local' preserves client IP on LoadBalancer/NodePort).
+    externalTrafficPolicy: ''
+    # Optional Service.spec.loadBalancerClass (LoadBalancer Services only; immutable once assigned by Kubernetes).
+    loadBalancerClass: ''
+    # Optional LoadBalancer/NodePort/dual-stack pass-throughs (loadBalancerSourceRanges, ipFamilyPolicy, ipFamilies, allocateLoadBalancerNodePorts, nodePort for port 80).
+
+django:
+  proxyTrust:
+    # release: trust private cluster network without an explicit IP list.
+    # explicit: trust only listed individual proxy IPv4/IPv6 addresses (no CIDRs or ports; Django TRUSTED_PROXIES rejects CIDRs).
+    mode: release
+    trustedIPs: []
+
+# Shared data-warehouse object storage (local RustFS by default, or external S3).
+# General objects, AI blobs, and session replay stay on RustFS unless overridden.
+# warehouse.env.USE_LOCAL_SETUP defaults to rustfs.enabled ('true' with bundled RustFS, 'false' when external).
+warehouse:
+  env: {}
+  secretEnv: {}
+  # Optional envFrom entries attached to Django workloads (web, workers) and Django migration steps.
+  # Setting envFrom omits chart-default USE_LOCAL_SETUP and local warehouse defaults so envFrom is not shadowed; set warehouse.env.<KEY>: null to unset chart defaults (e.g. USE_LOCAL_SETUP, DATA_WAREHOUSE_REDIS_HOST, AWS_REGION) and use explicit 'true'/'false' in a second -f overlay to toggle USE_LOCAL_SETUP.
+  envFrom: []
+  existingSecret: ''
+
+# Deterministic content-hashed migration Job (<release>-migrate-<hash8>).
+# Decoupled from web overrides, Kafka topic scaling, and ClickHouse server tuning.
+migration:
+  env: {}
+  secretEnv: {}
+  envFrom: []
+  timeoutSeconds: 4800
+  backoffLimit: 3
+  # Active migration Jobs intentionally omit ttlSecondsAfterFinished so wait-for-migration
+  # never hits 404 on later pod restarts/HPA scale-ups and GitOps controllers do not loop.
+  # Prune older superseded <release>-migrate-<oldhash> Jobs manually after rollout stabilizes.
+  # Set or change to any string to trigger a fresh migration Job without changing other inputs.
+  retryNonce: ''
+  # Optional migration scheduling & runtime pass-throughs: nodeSelector, tolerations (omit to inherit; {}/[] clears),
+  # serviceAccountName (auto-bound to migration RBAC), runtimeClassName, dnsPolicy, dnsConfig, extraInitContainers (run before wait-for-kafka/migrations; use restartPolicy: Always for Job native sidecars), extraContainers.
+  priorityClassName: ''
+  jobAnnotations: {}
+  podAnnotations: {}
+  podLabels: {}
+  podSecurityContext: {}
+  extraVolumes: []
+  extraVolumeMounts: []
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      memory: 6Gi
+
+postgres:
+  # Set enabled: false to use an external PostgreSQL (e.g. RDS, Cloud SQL, CNPG).
+  # Supply external credentials via auth.existingSecret or postgres.external.existingSecret.
+  enabled: true
+  maxConnections: 1000
+  # Optional PostgreSQL -c key=value overrides merged onto resource-aware defaults
+  # (shared_buffers ~25% of limits.memory, effective_cache_size ~75%; explicit max_connections overrides postgres.maxConnections).
+  config: {}
+  # Optional /dev/shm emptyDir sizeLimit (empty auto-derives ~25% of limits.memory, clamped 16Mi..4Gi).
+  shmSizeLimit: ''
+  external:
+    host: ''
+    port: 5432
+    user: posthog
+    # Optional dedicated Secret containing external PostgreSQL credentials (falls back to auth.existingSecret).
+    existingSecret: ''
+    databaseUrlSecretKey: DATABASE_URL
+    cyclotronDatabaseUrlSecretKey: CYCLOTRON_NODE_DATABASE_URL
+    passwordSecretKey: POSTGRES_PASSWORD
+    # Enable TLS for bundled Temporal connecting to external PostgreSQL (wires POSTGRES_TLS_ENABLED + SQL_TLS_ENABLED).
+    tls: false
+    tlsDisableHostVerification: false
+    tlsServerName: ''
+    tlsCaFile: ''
+    # Optional ConfigMap or Secret containing the external PostgreSQL root CA bundle PEM
+    # (mutually exclusive: set either caBundleConfigMap or caBundleSecret).
+    # Mounted read-only at tlsCaFile (default /etc/posthog/postgres-ca/ca.crt) on every
+    # PostgreSQL-connecting workload, bundled Temporal, migration Job, and temporal-schedules Job.
+    # For TLS-enforced managed PostgreSQL with non-Mozilla CAs (e.g. AWS RDS, Cloud SQL, private CA),
+    # use ?sslmode=verify-full&sslrootcert=/etc/posthog/postgres-ca/ca.crt in DATABASE_URL and CYCLOTRON_NODE_DATABASE_URL.
+    caBundleConfigMap: ''
+    caBundleSecret: ''
+    caBundleKey: ca.crt
+
+redis:
+  # Set enabled: false to use an external Redis (e.g. ElastiCache, Memorystore).
+  enabled: true
+  # Eviction policy for bundled Redis (--maxmemory-policy). Default volatile-lru evicts
+  # expiring cache/hypercache keys before hitting OOM while preserving persistent Celery/RedBeat keys.
+  maxmemoryPolicy: volatile-lru
+  external:
+    host: ''
+    port: 6379
+    tls: false
+    # TLS certificate requirement for generated rediss:// URLs when urlSecretKey is empty (required, optional, none).
+    sslCertReqs: required
+    # Optional dedicated Secret containing urlSecretKey (falls back to auth.existingSecret / <release>-runtime).
+    existingSecret: ''
+    # Optional key containing full redis:// or rediss:// URL (with credentials).
+    urlSecretKey: ''
+    # Optional Python/Django-specific URL key (e.g. rediss://...?ssl_cert_reqs=required for Celery; falls back to urlSecretKey).
+    pythonUrlSecretKey: ''
+
+valkey:
+  # Set enabled: false to use an external Valkey / Redis instance for CDP caching.
+  enabled: true
+  external:
+    host: ''
+    port: 6379
+    tls: false
+    # Optional dedicated Secret containing passwordSecretKey (falls back to auth.existingSecret / <release>-runtime).
+    existingSecret: ''
+    # Optional key containing the Valkey password (wired to CDP_VALKEY_PASSWORD and related CDP/SES Valkey pool passwords).
+    passwordSecretKey: ''
+
+etcd:
+  # Set enabled: false to connect PersonHog to an external HA etcd cluster.
+  enabled: true
+  # Optional periodic defragmentation CronJob to reclaim compacted backend space before hitting the 1.5GiB quota.
+  # Also supports optional timeZone, suspend, podLabels, nodeSelector, tolerations, priorityClassName, runtimeClassName, dnsPolicy, and dnsConfig.
+  defrag:
+    enabled: false
+    schedule: '0 3 * * 0'
+    # Optional CronJob Pod annotations (merged over global podAnnotations, e.g. sidecar.istio.io/inject: 'false').
+    podAnnotations: {}
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+  external:
+    # List of plaintext unauthenticated http:// etcd client URLs (e.g. ["http://etcd-0.etcd:2379", "http://etcd-1.etcd:2379", "http://etcd-2.etcd:2379"]).
+    # Upstream PersonHog etcd-client is built without TLS or auth support; terminate TLS via a local proxy/sidecar if needed.
+    endpoints: []
+
+temporal:
+  # Set enabled: false to connect PostHog to an external Temporal cluster or Temporal Cloud.
+  enabled: true
+  # Closed workflow history retention for the bundled Temporal default namespace (>= 24h, e.g. 72h, 168h, 7d).
+  # Applied on initial creation only; post-install updates require `temporal operator namespace update --namespace default --retention <dur>`.
+  defaultNamespaceRetention: 72h
+  # Reconcile PostHog's custom search attributes (strict on bundled Temporal; best-effort with warning on external Temporal)
+  # and Python Temporal schedules via a standalone temporal-schedules Job without running DB migrations.
+  # mode: self-hosted (default; reconciles 24 self-hosted schedule registrations covering alerts, alerts-platform, subscriptions, experiments timeseries, health checks, data quality cleanup/schedule reconciliation, insight query upgrades, and feature-gated workflows, and removes disabled-feature schedules), all (upstream a_init_general_queue_schedules / combined_registration(); requires Billing), or disabled.
+  # Optional env, secretEnv, envFrom, extraInitContainers, extraVolumes, extraVolumeMounts, and serviceAccountName inherit/override migration.* settings (extraContainers is job-local and does not inherit migration.extraContainers).
+  schedules:
+    mode: self-hosted
+    retryNonce: ''
+    serviceAccountName: ''
+    podAnnotations: {}
+    priorityClassName: ''
+  external:
+    host: ''
+    port: 7233
+    namespace: default
+    tls: false
+    # Optional dedicated Secret containing client TLS PEM keys (falls back to auth.existingSecret / <release>-runtime).
+    # All three keys must be set together when enabling mTLS (plugins and recording-rasterizer require TEMPORAL_CLIENT_ROOT_CA and append it to system CAs).
+    # Django sync_connect/async_connect, reconcile-schedules, and cymbal validate the server certificate against system public root CAs, so external mTLS requires a publicly trusted server CA (e.g. Temporal Cloud).
+    existingSecret: ''
+    clientRootCaSecretKey: ''
+    clientCertSecretKey: ''
+    clientKeySecretKey: ''
+
+rustfs:
+  # Set enabled: false to use external S3-compatible object storage instead of bundled RustFS.
+  # When disabled, warehouse.env.USE_LOCAL_SETUP auto-defaults to 'false'; configure rustfs.external.* (and external warehouse S3 settings unless features.dataWarehouse.enabled=false).
+  enabled: true
+  # Non-default RustFS access key (paired with OBJECT_STORAGE_SECRET_ACCESS_KEY in the runtime Secret).
+  accessKey: posthog
+  # Set enabled: false to disable the RustFS web console (:9001) on bundled RustFS.
+  console:
+    enabled: true
+  # Optional S3 bucket lifecycle rules reconciled idempotently by the standalone rustfs-lifecycle Job (null skips expiration for a bucket).
+  lifecycle:
+    abortIncompleteMultipartUploadDays: 7
+    # Expire Data Warehouse V3 staging extracts (data_pipelines_extract/*) written by temporal-django-worker; set null to disable.
+    dataWarehouseExtractExpirationDays: 8
+    expirationDays:
+      general: null
+      aiBlobs: null
+      replay: null
+      dataWarehouse: null
+      dags: null
+    # Set or change to any string to force a fresh rustfs-lifecycle Job run in GitOps without touching DB migrations
+    # (also bump retryNonce or delete superseded <release>-rustfs-lifecycle-<oldhash> Jobs when reverting policies under non-pruning GitOps).
+    retryNonce: ''
+    # Optional Pod annotations for rustfs-lifecycle (merged over global podAnnotations, e.g. sidecar.istio.io/inject: 'false').
+    podAnnotations: {}
+    # Optional priorityClassName, nodeSelector, tolerations, jobAnnotations, podLabels, runtimeClassName, dnsPolicy, and dnsConfig.
+    priorityClassName: ''
+  external:
+    endpoint: ''
+    publicEndpoint: ''
+    region: us-east-1
+    forcePathStyle: false
+    accessKey: ''
+    # Optional Secret key name for the S3 access key (avoids storing plaintext accessKey in values.yaml).
+    accessKeySecretKey: ''
+    # Optional dedicated Secret containing the S3 access/secret keys (falls back to auth.existingSecret).
+    existingSecret: ''
+    # Key name inside existingSecret / auth.existingSecret holding the S3 secret access key.
+    secretKeyKey: OBJECT_STORAGE_SECRET_ACCESS_KEY
+    # Set true with serviceAccount.annotations (EKS IRSA; upstream cymbal requires AWS_ROLE_ARN + AWS_WEB_IDENTITY_TOKEN_FILE and does not support EKS Pod Identity / IMDS) to omit static S3 key env vars.
+    useWorkloadIdentity: false
+    buckets:
+      general: posthog
+      aiBlobs: ai-blobs
+      replay: posthog-replay
+
+# Optional Prometheus metrics integration for PostHog services, ClickHouse, Keeper, and Kafka.
+metrics:
+  # Enable built-in ClickHouse (:9363), Keeper (:9363), and Strimzi Kafka (:9404) Prometheus exporters
+  # independently of Prometheus Operator CRDs (null follows metrics.serviceMonitor.enabled).
+  exporters:
+    enabled: null
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+    annotations: {}
+    relabelings: []
+    metricRelabelings: []
+
+# Bundled data-service PVCs. Each claim also accepts optional annotations, labels, and accessModes (default ['ReadWriteOnce']).
+persistence:
+  postgres-db:
+    storageClass: ''
+    size: 20Gi
+    existingClaim: ''
+  redis:
+    storageClass: ''
+    size: 5Gi
+    existingClaim: ''
+  rustfs-storage:
+    storageClass: ''
+    size: 100Gi
+    existingClaim: ''
+  etcd:
+    storageClass: ''
+    size: 5Gi
+    existingClaim: ''
+
+# Per-workload overrides. Default workload resources live in modules/**/workloads.yaml so
+# partial overrides, limits: {}, resources: {}, and K8s 1.32+ resources.claims work cleanly across every workload.
+# Applications scale independently (PVC-backed data services run at most 1 replica;
+# set replicas: 0 to pause any workload; all workloads also support command/args/lifecycle/shmSizeLimit/tmpSizeLimit/extraInitContainers/extraContainers/serviceAccountName/dnsPolicy/dnsConfig/runtimeClassName).
+workloads: {}
+
+# ClickHouse Operator 0.0.7 (install separately with values-operator.yaml).
+clickhouse:
+  # Horizontal capacity (shards) and per-shard HA copies (replicas).
+  shards: 1
+  replicas: 1
+  # Optional externally managed state Secret for GitOps. Leave empty to generate <release>-clickhouse-state.
+  existingStateSecret: ''
+  # Run PostHog's sync_replicated_schema after migrate_clickhouse to reconcile partial table drift
+  # across initialized nodes. (Does not bootstrap a completely empty newly added replica.)
+  syncReplicatedSchema: true
+  # Operator-level database sync (mainly for Replicated DB engines; PostHog uses Atomic).
+  enableDatabaseSync: false
+  # Optional pre-created ServiceAccount in the release namespace for ClickHouse Pods (e.g. IRSA / Workload Identity).
+  serviceAccountName: ''
+  # Optional ClickHouse-only nodeSelector/tolerations (omit or null to inherit; {}/[] clears),
+  # terminationGracePeriodSeconds (default 120), podLabels, env, and secretEnv.
+  # Set kubernetes.io/hostname for hard podAntiAffinity across all ClickHouse Pods (requires >= shards * replicas nodes).
+  nodeHostnameKey: ''
+  # Optional topology zone key for multi-AZ ClickHouse spreading (e.g. topology.kubernetes.io/zone).
+  topologyZoneKey: ''
+  priorityClassName: ''
+  podAnnotations: {}
+  # Optional extra volumes and volumeMounts on ClickHouse Pods (e.g. custom CA bundle for private S3 endpoints).
+  extraVolumes: []
+  extraVolumeMounts: []
+  # Optional ClickHouseCluster PDB override (leave empty to use ClickHouse Operator defaults).
+  podDisruptionBudget: {}
+  # Enable Rust Delta kernel for external HTTPS Delta tables when required.
+  deltaKernelEnabled: false
+  resources:
+    requests:
+      cpu: '1'
+      memory: 4Gi
+    limits:
+      memory: 8Gi
+  # Storage PVC spec (also accepts optional accessModes, defaulting to ['ReadWriteOnce']).
+  storage:
+    storageClass: ''
+    size: 100Gi
+  # Resource-aware ClickHouse settings. Null fields auto-scale from resources.limits.memory.
+  settings:
+    # Keep ~20% cgroup headroom inside Kubernetes to prevent kernel OOMKills.
+    maxServerMemoryUsageToRamRatio: 0.8
+    # Null auto-derives 75% of usable ClickHouse RAM (limits.memory * ratio; ~60% at ratio 0.8); set bytes or 0.
+    maxMemoryUsage: null
+    # Null auto-derives 12.5% of limits.memory (clamped to min(25% of usable RAM, max(256MiB, ...)) and <= 10GiB).
+    markCacheSize: null
+    # Disabled by default; OS page cache handles compressed blocks efficiently.
+    uncompressedCacheSize: 0
+    # Null auto-derives 37.5% of usable ClickHouse RAM (limits.memory * ratio; ~30% at ratio 0.8) for disk spill.
+    maxBytesBeforeExternalGroupBy: null
+    maxBytesBeforeExternalSort: null
+    backgroundPoolSize: 8
+    maxConcurrentQueries: 200
+    maxBytesToMergeAtMaxSpaceInPool: 8589934592
+    # Avoid trace-level system.text_log disk/IO bloat.
+    textLogLevel: warning
+    systemLogTtlDays: 7
+    # Use IAM / Workload Identity environment credentials for ClickHouse S3 table functions.
+    # When warehouse.env sets static AWS keys for Django, setting any AWS key on clickhouse.{env,secretEnv} (e.g. AWS_ACCESS_KEY_ID: '') switches ClickHouse's AWS credential scope atomically (null reverts a prior clickhouse.env override back to warehouse).
+    s3UseEnvironmentCredentials: false
+    # Allowed host regular expressions for ClickHouse URL/S3 table functions (<remote_url_allow_hosts>).
+    # Null auto-derives safe defaults from siteUrl, bundled RustFS, and configured external S3 endpoints.
+    # Setting an explicit list replaces (does not append to) auto-derived defaults (include ^rustfs-storage$ / ^<siteUrl-host>$ such as ^posthog\.example\.com$ if keeping local RustFS), or set [] to disable remote URL access.
+    remoteUrlAllowHosts: null
+    # Arbitrary Operator pass-through merged into ClickHouse server / users config.
+    extraConfig: {}
+    extraUsersConfig: {}
+
+keeper:
+  # Odd quorum size: 1 (dev/small), 3 (recommended HA), 5 or 7 (large HA).
+  replicas: 1
+  # Optional Keeper-only nodeSelector/tolerations (omit or null to inherit; {}/[] clears),
+  # terminationGracePeriodSeconds (default 120), and podLabels.
+  # Set kubernetes.io/hostname for hard podAntiAffinity across Keeper Pods (requires >= keeper.replicas nodes).
+  nodeHostnameKey: ''
+  # Optional topology zone key for multi-AZ Keeper spreading (e.g. topology.kubernetes.io/zone).
+  topologyZoneKey: ''
+  priorityClassName: ''
+  podAnnotations: {}
+  # Optional KeeperCluster PDB override (leave empty to use Operator quorum-aware defaults).
+  podDisruptionBudget: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1536Mi
+  # Storage PVC spec (also accepts optional accessModes, defaulting to ['ReadWriteOnce']).
+  storage:
+    storageClass: ''
+    size: 5Gi
+  extraConfig: {}
+
+# Strimzi Kafka Operator 1.3.1 (install separately with values-strimzi.yaml).
+# Topics are managed declaratively via Strimzi Topic Operator (KafkaTopic CRs).
+kafka:
+  version: 4.3.2
+  metadataVersion: 4.3-IV0
+  # Annotate KafkaTopic CRs with helm.sh/resource-policy: keep (set false if you want helm uninstall to prune topics).
+  keepTopics: true
+  # Default partition count for chart KafkaTopic CRs (except personhog_updates which defaults to 1).
+  # Increasing partitions updates existing topics live via Topic Operator without restarting apps.
+  defaultPartitions: 1
+  # Per-topic partition overrides (literal names from modules/kafka/topics.txt).
+  # Note: personhog_updates is install-time only unless /personhog/config/changelog in etcd is migrated.
+  topicPartitions: {}
+  # Default config applied to all chart KafkaTopic CRs, plus per-topic overrides.
+  topicConfig: {}
+  topicConfigs: {}
+  replicationFactor: 1
+  minInSyncReplicas: 1
+  # Optional broker rack topology key (e.g. topology.kubernetes.io/zone).
+  # When empty, Cruise Control omits RackAwareGoal so rebalancing works without rack labels.
+  rack:
+    topologyKey: ''
+  # Broker configuration merged onto chart defaults (log.segment.bytes=128MiB, log.roll.ms=12h, log.retention.ms=24h, message.max.bytes=10MiB).
+  # Set a default key to null to remove it from spec.kafka.config.
+  config: {}
+  # Strimzi Kafka v1 PDB (accepts integer maxUnavailable >= 0 and metadata; minAvailable and percentages are not supported by Strimzi).
+  podDisruptionBudget:
+    maxUnavailable: 1
+  controllers:
+    # Fixed KRaft quorum size (choose 1 or 3 before install; Strimzi 1.3.1 cannot resize controllers).
+    replicas: 3
+    # Optional controller-only nodeSelector, tolerations, affinity, topologySpreadConstraints, priorityClassName, podAnnotations, and podLabels.
+    jvmOptions: {}
+    resources:
+      requests: {cpu: 100m, memory: 768Mi}
+      limits: {memory: 1536Mi}
+    storage:
+      storageClass: ''
+      size: 5Gi
+  brokers:
+    replicas: 1
+    # Optional broker-only nodeSelector, tolerations, affinity, topologySpreadConstraints, priorityClassName, podAnnotations, and podLabels.
+    jvmOptions: {}
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {memory: 4Gi}
+    storage:
+      storageClass: ''
+      size: 50Gi
+      # Optional additional JBOD volumes: [{id: 1, size: 100Gi, storageClass: ''}]
+      extraVolumes: []
+  # entityOperator, cruiseControl, and exporter each also accept optional nodeSelector, tolerations, affinity, podAnnotations, podLabels, and priorityClassName.
+  entityOperator:
+    topicOperator:
+      resources:
+        requests: {cpu: 50m, memory: 256Mi}
+        limits: {memory: 512Mi}
+  cruiseControl:
+    # Enable on multi-broker clusters to automate partition rebalancing on scale-out
+    # and replication factor expansion via Topic Operator.
+    enabled: false
+    # Automatically trigger add-brokers/remove-brokers rebalance when brokers.replicas changes.
+    autoRebalance: false
+    # Set true only if you intentionally want rebalancing to relax hard goals.
+    skipHardGoalCheck: false
+    # Optional Strimzi Cruise Control brokerCapacity (e.g. inboundNetwork: 100MiB/s, outboundNetwork: 100MiB/s).
+    # When brokers.resources omits limits.cpu (default), set brokerCapacity.cpu explicitly (e.g. '2', as in examples/values.medium.yaml) so CPU bursts do not trigger false CpuCapacityGoal failures.
+    brokerCapacity: {}
+    config: {}
+    goals: []
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
+  # Optional allowList regexes passed to Strimzi strimziMetricsReporter when metrics.exporters.enabled=true (or null with metrics.serviceMonitor.enabled=true).
+  metrics:
+    allowList: []
+  # Optional Strimzi built-in Kafka Exporter (exposes consumer group lag Prometheus metrics on port 9404).
+  exporter:
+    enabled: false
+    topicRegex: '.*'
+    groupRegex: '.*'
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {memory: 256Mi}

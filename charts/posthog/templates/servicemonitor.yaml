@@ -1,0 +1,55 @@
+{{- include "posthog.validate" . -}}
+{{- if .Values.metrics.serviceMonitor.enabled -}}
+{{- $sm := .Values.metrics.serviceMonitor -}}
+{{- $smAnn := include "posthog.compactDict" $sm.annotations | fromJson -}}
+{{- $exportersOn := eq (include "posthog.exportersEnabled" .) "true" -}}
+{{- $epBase := dict -}}
+{{- with (trim (toString ($sm.interval | default ""))) }}{{- $_ := set $epBase "interval" . -}}{{- end -}}
+{{- with (trim (toString ($sm.scrapeTimeout | default ""))) }}{{- $_ := set $epBase "scrapeTimeout" . -}}{{- end -}}
+{{- with $sm.relabelings }}{{- $_ := set $epBase "relabelings" . -}}{{- end -}}
+{{- with $sm.metricRelabelings }}{{- $_ := set $epBase "metricRelabelings" . -}}{{- end -}}
+{{- $monitors := list -}}
+{{- range $name, $defaults := (include "posthog.moduleMaps" (dict "root" . "file" "workloads.yaml") | fromJson) -}}
+{{- if and (eq (include "posthog.workloadEnabled" (dict "root" $ "workload" $defaults)) "true") $defaults.metrics -}}
+{{- $monitors = append $monitors (dict "kind" "ServiceMonitor" "epKey" "endpoints" "component" $name "port" (printf "p%d" (int $defaults.metrics.port)) "path" ($defaults.metrics.path | default "/metrics") "matchLabels" (dict "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" $name)) -}}
+{{- end -}}
+{{- end -}}
+{{- $chProm := include "posthog.prometheusConfig" (dict "root" . "extraConfig" (.Values.clickhouse.settings.extraConfig | default dict) "label" "clickhouse.settings.extraConfig.prometheus") | fromJson -}}
+{{- $kpProm := include "posthog.prometheusConfig" (dict "root" . "extraConfig" (.Values.keeper.extraConfig | default dict) "label" "keeper.extraConfig.prometheus") | fromJson -}}
+{{- if $chProm.enabled -}}
+{{- $monitors = append $monitors (dict "kind" "ServiceMonitor" "epKey" "endpoints" "component" "clickhouse" "port" "metrics" "path" $chProm.endpoint "matchLabels" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "clickhouse")) -}}
+{{- end -}}
+{{- if $kpProm.enabled -}}
+{{- $monitors = append $monitors (dict "kind" "ServiceMonitor" "epKey" "endpoints" "component" "clickhouse-keeper" "port" "metrics" "path" $kpProm.endpoint "matchLabels" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "clickhouse-keeper")) -}}
+{{- end -}}
+{{- if $exportersOn -}}
+{{- $monitors = append $monitors (dict "kind" "PodMonitor" "epKey" "podMetricsEndpoints" "component" "kafka" "port" "tcp-prometheus" "path" "/metrics" "matchLabels" (dict "strimzi.io/cluster" .Release.Name "strimzi.io/kind" "Kafka" "strimzi.io/component-type" "kafka")) -}}
+{{- end -}}
+{{- if dig "exporter" "enabled" false .Values.kafka -}}
+{{- $monitors = append $monitors (dict "kind" "PodMonitor" "epKey" "podMetricsEndpoints" "component" "kafka-exporter" "port" "tcp-prometheus" "path" "/metrics" "matchLabels" (dict "strimzi.io/cluster" .Release.Name "strimzi.io/kind" "Kafka" "strimzi.io/name" (printf "%s-kafka-exporter" .Release.Name))) -}}
+{{- end -}}
+{{- range $m := $monitors }}
+{{- $labels := include "posthog.mergeDict" (dict "base" ($sm.labels | default dict) "override" (dict "app.kubernetes.io/name" "posthog" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" $m.component)) | fromJson }}
+{{- $ep := merge (dict "port" $m.port "path" $m.path) (deepCopy $epBase) }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: {{ $m.kind }}
+metadata:
+  name: {{ include "posthog.name" (dict "root" $ "component" $m.component) }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  {{- with $smAnn }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- toYaml $m.matchLabels | nindent 6 }}
+  namespaceSelector:
+    matchNames:
+      - {{ $.Release.Namespace | quote }}
+  {{ $m.epKey }}:
+    {{- toYaml (list $ep) | nindent 4 }}
+{{- end }}
+{{- end -}}

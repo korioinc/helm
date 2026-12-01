@@ -1,0 +1,39 @@
+wait-for-postgres:
+  image: postgres
+  command: [sh, -ec, 'until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$POSTGRES_USER"; do sleep 3; done']
+  env:
+    PGHOST: '@PG_HOST@'
+    PGPORT: '@PG_PORT@'
+    POSTGRES_USER: '@PG_USER@'
+  resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+  securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999}
+postgres-patches:
+  image: postgres
+  command: [sh, -ec]
+  args:
+  - |
+    set -u
+    if [ -z "${DATABASE_URL:-}" ]; then
+      echo "DATABASE_URL must be set and non-empty" >&2
+      exit 1
+    fi
+    unset LC_ALL
+    export LC_COLLATE=C
+    found=0
+    for patch in /opt/posthog/patches/*.sql; do
+      [ -f "$patch" ] || continue
+      found=1
+      echo "Applying PostgreSQL patch: $(basename "$patch")"
+      psql --no-psqlrc --dbname "$DATABASE_URL" \
+        --set=ON_ERROR_STOP=1 --file="$patch"
+    done
+    if [ "$found" -eq 0 ]; then
+      echo "Expected at least one PostgreSQL patch under /opt/posthog/patches" >&2
+      exit 1
+    fi
+  env:
+    PGCONNECT_TIMEOUT: '10'
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+  resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+  securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999}

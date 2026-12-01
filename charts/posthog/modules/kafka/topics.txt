@@ -1,0 +1,122 @@
+# Fixed topics for this chart's pinned PostHog services; audited sources are in UPSTREAM.md.
+# Create these before consumers and migrations start, even when their features have no traffic.
+# This is a creation list, not a subscription filter. Use literal names, never wildcards.
+# DLQ means dead-letter queue: a destination for records that failed processing.
+# Dynamic/custom names still use automatic topic creation. Recheck this list after image or
+# topic overrides. The original upstream initialization entries, including legacy names, remain.
+
+# Event ingestion
+# Capture inputs and processing queues for analytics, AI events, heatmaps and client warnings.
+# Overflow queues hold diverted work; DLQs hold records that failed processing.
+events_dead_letter_queue
+events_plugin_ingestion
+events_plugin_ingestion_ai
+events_plugin_ingestion_ai_overflow
+events_plugin_ingestion_async
+events_plugin_ingestion_dlq
+events_plugin_ingestion_historical
+events_plugin_ingestion_overflow
+heatmaps_ingestion
+ingestion-clientwarnings-main-1
+
+# Analytics storage
+# Processed events and derived analytics data consumed by ClickHouse Kafka tables.
+clickhouse_ai_events_json
+clickhouse_events_json
+clickhouse_flag_evaluations
+clickhouse_heatmap_events
+clickhouse_ingestion_events_duplicates
+clickhouse_performance_events
+clickhouse_prefiltered_events
+clickhouse_property_values
+distinct_id_usage_events_json
+
+# Session replay
+# Recording inputs, overflow and failures, plus replay metadata and features for ClickHouse.
+# The recording blobs themselves are stored in RustFS.
+clickhouse_session_replay_events
+session_recording_snapshot_item_dlq
+session_recording_snapshot_item_events
+session_recording_snapshot_item_overflow
+
+# Error tracking
+# Exception processing queues, issue fingerprints and ingestion notifications.
+clickhouse_error_tracking_fingerprint_issue_state
+clickhouse_error_tracking_issue_fingerprint
+clickhouse_error_tracking_issue_fingerprint_embeddings
+clickhouse_error_tracking_issue_tags
+error_tracking_ingestion_notifications
+ingestion-errortracking-main
+ingestion-errortracking-main-dlq
+ingestion-errortracking-overflow
+
+# Document embeddings
+# Embedding requests, completion results and vectors destined for ClickHouse.
+clickhouse_document_embeddings
+document_embedding_results
+document_embeddings_input
+
+# Logs, traces and metrics
+# Raw telemetry inputs and DLQs; the clickhouse_* topics carry processed records for storage.
+clickhouse_logs
+clickhouse_metrics
+clickhouse_traces
+ingestion-traces
+ingestion-traces-dlq
+logs_ingestion
+logs_ingestion_dlq
+metrics_ingestion
+metrics_ingestion_dlq
+
+# Persons, groups and cohorts
+# PersonHog changelog and relay failures, person/group storage, and cohort change markers.
+clickhouse_groups
+clickhouse_person
+clickhouse_person_distinct_id
+clickhouse_person_override
+clickhouse_person_unique_id
+clickhouse_precalculated_person_properties
+cohort_membership_changed
+cohort_reconcile_markers
+personhog_changelog_relay_dlq
+personhog_updates
+
+# CDP, workflows and messaging
+# Built-in Cyclotron Kafka queue names; some queue kinds use PostgreSQL by default.
+# Also includes internal events, failed deliveries, invocation results and messaging metadata.
+cdp_cyclotron_email
+cdp_cyclotron_hog
+cdp_ses_webhooks
+cdp_cyclotron_hogflow
+cdp_cyclotron_hogoverflow
+cdp_events_dlq
+cdp_intake_dlq
+cdp_intake_transactional_email
+cdp_intake_workflow_webhook
+cdp_internal_events
+clickhouse_email_status
+clickhouse_hog_invocation_results
+clickhouse_message_assets
+realtime_only_events_json
+
+# Backend coordination
+# Django and Temporal outputs for warehouse sync, flag cache invalidation, notifications
+# and completed signal reports. Topic creation does not enable a separate consumer.
+cdp_data_warehouse_source_table
+data_warehouse_source_webhooks
+flags_cache_invalidation
+notification_events
+signals_report_completed
+warehouse_person_property_updates
+
+# Operational logs and measurements
+# Application/plugin logs, ingestion warnings, usage accounting and query measurements.
+# Keep clickhouse_app_metrics while its legacy ClickHouse Kafka table still references it.
+clickhouse_app_metrics
+clickhouse_app_metrics2
+clickhouse_billing_usage_records
+clickhouse_ingestion_warnings
+clickhouse_metrics_time_to_see_data
+clickhouse_tophog
+log_entries
+plugin_log_entries

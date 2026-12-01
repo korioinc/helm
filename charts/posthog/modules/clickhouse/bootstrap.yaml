@@ -1,0 +1,20 @@
+clickhouse-init:
+  image: posthog
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534}
+  command: [python3, /opt/posthog/clickhouse-bootstrap.py]
+  args: [/opt/posthog/clickhouse-topology.json]
+  secretEnv:
+    CLICKHOUSE_APP_PASSWORD: CLICKHOUSE_APP_PASSWORD
+  configFiles:
+  - {key: clickhouse--bootstrap.py, mountPath: /opt/posthog/clickhouse-bootstrap.py}
+  - {key: clickhouse--topology.json, mountPath: /opt/posthog/clickhouse-topology.json}
+clickhouse-operator-ready:
+  image: posthog
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534}
+  command: [python3, /opt/posthog/wait-for-operator.py]
+  args: [/opt/posthog/clickhouse-topology.json]
+  operatorStatus: true
+  configFiles:
+  - {key: clickhouse--wait-for-operator.py, mountPath: /opt/posthog/wait-for-operator.py}
+  - {key: server--resource_status.py, mountPath: /opt/posthog/resource_status.py}
+  - {key: clickhouse--topology.json, mountPath: /opt/posthog/clickhouse-topology.json}

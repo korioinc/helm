@@ -1,0 +1,51 @@
+{{- include "posthog.validate" . -}}
+{{- if and .Values.etcd.enabled (dig "defrag" "enabled" false .Values.etcd) -}}
+{{- $defrag := .Values.etcd.defrag | default dict -}}
+{{- $name := include "posthog.name" (dict "root" . "component" "etcd-defrag") -}}
+{{- $defaultAccount := include "posthog.name" (dict "root" . "component" "default") -}}
+{{- $pod := include "posthog.scopedJobPod" (dict "root" . "scope" $defrag "component" "etcd-defrag") | fromJson -}}
+{{- $res := include "posthog.cleanResources" (dict "resources" ($defrag.resources | default dict)) | fromJson -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "etcd-defrag") | nindent 4 }}
+spec:
+  schedule: {{ default "0 3 * * 0" (trim (toString ($defrag.schedule | default ""))) | quote }}
+  {{- with (trim (toString ($defrag.timeZone | default ""))) }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  {{- if and (hasKey $defrag "suspend") (not (kindIs "invalid" $defrag.suspend)) }}
+  suspend: {{ $defrag.suspend }}
+  {{- end }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            {{- toYaml $pod.podLabels | nindent 12 }}
+          {{- with $pod.podAnnotations }}
+          annotations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        spec:
+          {{- include "posthog.jobPodSpecHeader" (dict "root" . "account" $defaultAccount "pod" $pod) | nindent 10 }}
+          containers:
+            - name: etcd-defrag
+              image: {{ include "posthog.image" (dict "root" . "key" "etcd") | quote }}
+              imagePullPolicy: {{ .Values.imagePullPolicy }}
+              command: [/usr/local/bin/etcdctl]
+              args: [defrag, --command-timeout=60s]
+              env:
+                - {name: ETCDCTL_ENDPOINTS, value: "http://etcd:2379"}
+              {{- with $res }}
+              resources: {{ . | toJson }}
+              {{- end }}
+              securityContext: {{ include "posthog.initSecurityContext" (dict "root" . "base" (dict "runAsNonRoot" true "runAsUser" 65534 "runAsGroup" 65534 "readOnlyRootFilesystem" true) "podSecCtx" $pod.podSecCtx "podSecOverrides" $pod.podSecOverrides) }}
+{{- end -}}

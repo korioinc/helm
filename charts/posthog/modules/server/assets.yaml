@@ -1,0 +1,5 @@
+livestream.yaml: modules/server/livestream.yaml.tpl
+Caddyfile: modules/server/Caddyfile.tpl
+server--resource_status.py: modules/server/resource_status.py
+server--wait-for-migration.py: modules/server/wait-for-migration.py
+server--wait-for-prior-migration.py: modules/server/wait-for-prior-migration.py

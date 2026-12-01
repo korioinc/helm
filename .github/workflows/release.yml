@@ -12,42 +12,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+
   release:
+    needs: verify
+    # Guard against accidental manual workflow_dispatch runs on feature branches publishing live releases.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       pages: write
     steps:
       - name: Check out main
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Install Helm
-        uses: azure/setup-helm@v5
-      - name: Lint chart before packaging
-        # Offline linting cannot discover the cluster's Kubernetes API endpoints.
-        # The disposable inputs satisfy the chart's required storage and NFS settings.
-        run: |
-          helm lint charts/multica-runtime-controller --strict \
-            --set networkPolicy.blockKubernetesAPI=false \
-            --set controller.storage.size=4Gi \
-            --set controller.storage.maxBytes=1073741824 \
-            --set 'nfs.trustedNodeCIDRs[0]=192.0.2.10/32'
-          helm lint charts/magpie --strict
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v4.3.2
       - name: Configure Git
         run: |
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
       - name: Package charts
-        run: helm package charts/multica-runtime-controller charts/magpie --destination .cr-release-packages
+        run: helm package charts/bark charts/multica-runtime-controller charts/magpie charts/posthog --destination .cr-release-packages
       - name: Install chart-releaser
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/chart-releaser.tar.gz" \
+          CR_ARCHIVE="$RUNNER_TEMP/chart-releaser.tar.gz"
+          CR_SHA256="834046b27b00cd6ba451326875c1937d4f2b671063c2053e031434ade73002b5"
+          curl -fsSL --connect-timeout 10 --max-time 120 --retry 3 --retry-delay 2 --retry-all-errors -o "$CR_ARCHIVE" \
             https://github.com/helm/chart-releaser/releases/download/v1.8.1/chart-releaser_1.8.1_linux_amd64.tar.gz
+          echo "${CR_SHA256}  ${CR_ARCHIVE}" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/chart-releaser"
-          tar -xzf "$RUNNER_TEMP/chart-releaser.tar.gz" -C "$RUNNER_TEMP/chart-releaser"
+          tar -xzf "$CR_ARCHIVE" -C "$RUNNER_TEMP/chart-releaser"
           echo "$RUNNER_TEMP/chart-releaser" >> "$GITHUB_PATH"
       - name: Publish chart release and repository index
         shell: bash
@@ -68,11 +72,22 @@ jobs:
           # Repackaging changes archive hashes; index the actual published assets on retries.
           for package in .cr-release-packages/*.tgz; do
             archive="${package##*/}"
-            gh release download "${archive%.tgz}" \
-              --repo "$GITHUB_REPOSITORY" \
-              --pattern "$archive" \
-              --dir .cr-release-packages \
-              --clobber
+            ok=false
+            for attempt in 1 2 3; do
+              if gh release download "${archive%.tgz}" \
+                --repo "$GITHUB_REPOSITORY" \
+                --pattern "$archive" \
+                --dir .cr-release-packages \
+                --clobber; then
+                ok=true
+                break
+              fi
+              sleep $((attempt * 2))
+            done
+            if [ "$ok" != true ]; then
+              echo "Failed to download published release asset ${archive} after 3 attempts" >&2
+              exit 1
+            fi
           done
           mkdir -p .cr-index
           cr index \
@@ -83,7 +98,7 @@ jobs:
             --pages-branch gh-pages \
             --push
       - name: Check out repository site
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: gh-pages
           path: .gh-pages

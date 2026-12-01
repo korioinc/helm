@@ -1,0 +1,6 @@
+<clickhouse>
+    <!-- Only new Pod templates project this fragment. Their initContainer has
+         already written the immutable per-Pod role file before ClickHouse starts. -->
+    <include_from>/etc/posthog-replica/replica.xml</include_from>
+    <message_queue_disable_insertion incl="posthog_queue_disabled"/>
+</clickhouse>

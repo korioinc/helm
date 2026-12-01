@@ -1,0 +1,156 @@
+# Medium production site overlay (HA Kafka + Cruise Control + 2x2 ClickHouse + 3-node Keeper).
+# Supply siteUrl, ingress, storageClass, and credentials in your site values first.
+# Note: This overlay runs ~36 DB-connecting Pods against bundled single-instance postgres-db (8Gi limit, no PgBouncer).
+# For sustained production traffic or HA, prefer managed/external HA PostgreSQL with PgBouncer (see README.md).
+workloads:
+  caddy-proxy:
+    replicas: 2
+    topologySpreadConstraints: &zone-spread
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+    resources:
+      requests: {cpu: 250m, memory: 256Mi}
+      limits: {memory: 2Gi}
+  web:
+    replicas: 2
+    topologySpreadConstraints: *zone-spread
+  capture:
+    replicas: 2
+    topologySpreadConstraints: *zone-spread
+  replay-capture:
+    replicas: 2
+  feature-flags:
+    replicas: 2
+    topologySpreadConstraints: *zone-spread
+  hypercache-server:
+    replicas: 2
+  plugins:
+    replicas: 2
+  recording-api:
+    replicas: 2
+  cymbal:
+    replicas: 2
+  cymbal-resolution:
+    replicas: 2
+  celery-worker:
+    replicas: 2
+  temporal-django-worker:
+    replicas: 2
+  personhog-router:
+    replicas: 2
+    topologySpreadConstraints: *zone-spread
+  personhog-router-leader:
+    replicas: 2
+  personhog-identity:
+    replicas: 2
+  personhog-replica:
+    replicas: 2
+  ingestion-general:
+    replicas: 2
+  ingestion-sessionreplay:
+    replicas: 2
+  postgres-db:
+    resources:
+      requests: {cpu: "2", memory: 4Gi}
+      limits: {memory: 8Gi}
+  redis:
+    resources:
+      requests: {cpu: 250m, memory: 2Gi}
+      limits: {memory: 4Gi}
+  valkey:
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {memory: 2Gi}
+  rustfs-storage:
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 4Gi}
+  temporal:
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 2Gi}
+
+etcd:
+  defrag:
+    enabled: true
+
+persistence:
+  postgres-db: {size: 50Gi}
+  redis: {size: 10Gi}
+  rustfs-storage: {size: 200Gi}
+
+kafka:
+  controllers:
+    replicas: 3
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+  brokers:
+    replicas: 3
+    resources:
+      requests: {cpu: "1", memory: 2Gi}
+      limits: {memory: 4Gi}
+    storage: {size: 100Gi}
+    jvmOptions:
+      -Xms: 1g
+      -Xmx: 2g
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+  replicationFactor: 3
+  minInSyncReplicas: 2
+  defaultPartitions: 3
+  # For multi-AZ clusters where all worker nodes carry topology.kubernetes.io/zone, uncomment:
+  # rack:
+  #   topologyKey: topology.kubernetes.io/zone
+  topicPartitions:
+    clickhouse_events_json: 12
+    events_plugin_ingestion: 6
+    session_recording_snapshot_item_events: 6
+  topicConfigs:
+    session_recording_snapshot_item_events:
+      retention.ms: 86400000 # 24h for high-volume replay snapshots
+    logs_ingestion:
+      retention.ms: 86400000 # 24h for high-volume OTLP logs
+    events_dead_letter_queue:
+      retention.ms: 604800000 # 7d for DLQ inspection
+  config:
+    log.retention.ms: 259200000 # 72h
+    log.segment.bytes: 67108864 # 64MiB active segment bound (keeps worst-case per-broker disk usage safely below Cruise Control 80% threshold on 100Gi PVC)
+    log.retention.bytes: 134217728 # 128MiB per partition
+  cruiseControl:
+    enabled: true
+    autoRebalance: true
+    brokerCapacity:
+      cpu: "2"
+      inboundNetwork: 100MiB/s
+      outboundNetwork: 100MiB/s
+
+clickhouse:
+  shards: 2
+  replicas: 2
+  # Hard podAntiAffinity across all ClickHouse Pods (requires >= 4 nodes for 2x2; set '' on smaller clusters).
+  nodeHostnameKey: kubernetes.io/hostname
+  # For multi-AZ clusters where all ClickHouse nodes carry topology.kubernetes.io/zone, uncomment:
+  # topologyZoneKey: topology.kubernetes.io/zone
+  resources:
+    requests: {cpu: "2", memory: 8Gi}
+    limits: {memory: 16Gi} # Auto-scales max_memory_usage (~9.6Gi), external spill (~4.8Gi), mark_cache (2Gi)
+  storage: {size: 250Gi}
+  settings:
+    backgroundPoolSize: 12
+    maxBytesToMergeAtMaxSpaceInPool: 17179869184 # 16GiB for multi-shard production tables
+
+keeper:
+  replicas: 3
+  # Hard podAntiAffinity across Keeper Pods (requires >= 3 nodes; set '' on smaller clusters).
+  nodeHostnameKey: kubernetes.io/hostname
+  # For multi-AZ clusters where all Keeper nodes carry topology.kubernetes.io/zone, uncomment:
+  # topologyZoneKey: topology.kubernetes.io/zone
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  storage: {size: 10Gi}

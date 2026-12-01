@@ -1,0 +1,8 @@
+personhog-etcd-init:
+  image: posthog
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534}
+  command: [python, /opt/posthog/personhog-etcd-init.py]
+  env:
+    ETCD_ENDPOINTS: '@ETCD_ENDPOINTS@'
+  configFiles:
+    - {key: personhog--etcd-init.py, mountPath: /opt/posthog/personhog-etcd-init.py}

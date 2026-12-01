@@ -1,0 +1,9 @@
+wait-for-kafka:
+  image: posthog
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534}
+  command: [python3, /opt/posthog/wait-for-kafka.py]
+  operatorStatus: true
+  configFiles:
+    - {key: kafka--wait-for-kafka.py, mountPath: /opt/posthog/wait-for-kafka.py}
+    - {key: kafka--topics.txt, mountPath: /opt/posthog/topics.txt}
+    - {key: server--resource_status.py, mountPath: /opt/posthog/resource_status.py}

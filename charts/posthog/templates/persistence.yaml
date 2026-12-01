@@ -1,0 +1,23 @@
+{{- include "posthog.validate" . -}}
+{{- $workloads := include "posthog.moduleMaps" (dict "root" . "file" "workloads.yaml") | fromJson -}}
+{{- range $name, $p := (.Values.persistence | default dict) }}
+{{- $w := index $workloads $name | default dict -}}
+{{- if eq (include "posthog.workloadEnabled" (dict "root" $ "workload" $w)) "true" }}
+{{- if empty (trim (toString ($p.existingClaim | default ""))) }}
+{{- if empty (trim (toString ($p.size | default ""))) }}{{ fail (printf "persistence.%s.size is required unless existingClaim is set" $name) }}{{ end }}
+{{- $pvcAnn := include "posthog.mergeDict" (dict "base" ($p.annotations | default dict) "override" (dict "helm.sh/resource-policy" "keep")) | fromJson }}
+{{- $pvcLabels := include "posthog.mergeDict" (dict "base" ($p.labels | default dict) "override" (dict "app.kubernetes.io/name" "posthog" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" $name)) | fromJson }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "posthog.claim" (dict "root" $ "component" $name) }}
+  annotations:
+    {{- toYaml $pvcAnn | nindent 4 }}
+  labels:
+    {{- toYaml $pvcLabels | nindent 4 }}
+spec:
+  {{- include "posthog.operatorStorage" $p | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}

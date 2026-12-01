@@ -1,0 +1,90 @@
+{{- include "posthog.validate" . -}}
+{{- $hr := .Values.httpRoute | default dict -}}
+{{- if ($hr.enabled | default false) }}
+{{- $siteHost := lower (include "posthog.urlHostNoPort" (urlParse (include "posthog.siteUrl" .)).host) }}
+{{- $siteHostIsIp := eq (include "posthog.isIpHost" $siteHost) "true" }}
+{{- $hostnames := list }}
+{{- range ($hr.hostnames | default list) }}
+{{- if not (kindIs "invalid" .) }}
+{{- with (lower (trim (toString .))) }}{{- $hostnames = append $hostnames . -}}{{- end }}
+{{- end }}
+{{- end }}
+{{- $hostnames = uniq $hostnames }}
+{{- if and (empty $hostnames) (not $siteHostIsIp) }}
+{{- $hostnames = list $siteHost }}
+{{- end }}
+{{- $hrAnn := include "posthog.compactDict" $hr.annotations | fromJson }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ .Release.Name | quote }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "caddy-proxy") | nindent 4 }}
+  {{- with $hrAnn }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+    {{- toYaml $hr.parentRefs | nindent 4 }}
+  {{- with $hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- if .Values.features.livestream.enabled }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /livestream
+      {{- $lsTimeouts := include "posthog.compactDict" $hr.livestreamTimeouts | fromJson }}
+      {{- with $lsTimeouts }}
+      timeouts:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      backendRefs:
+        - name: caddy-proxy
+          port: 80
+    {{- end }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      {{- $mainTimeouts := include "posthog.compactDict" $hr.timeouts | fromJson }}
+      {{- with $mainTimeouts }}
+      timeouts:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      backendRefs:
+        - name: caddy-proxy
+          port: 80
+{{- if and (dig "warehouseHttpRedirect" "enabled" false $hr) (eq (include "posthog.localWarehouseHttpRedirect" .) "true") }}
+{{- $hrWhAnn := include "posthog.compactDict" $hr.warehouseHttpRedirect.annotations | fromJson }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ printf "%s-warehouse-http" .Release.Name | quote }}
+  labels:
+    {{- include "posthog.labels" (dict "root" . "component" "warehouse-http") | nindent 4 }}
+  {{- with $hrWhAnn }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+    {{- toYaml $hr.warehouseHttpRedirect.parentRefs | nindent 4 }}
+  {{- with $hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /data-warehouse
+      backendRefs:
+        - name: caddy-proxy
+          port: 8081
+{{- end }}
+{{- end }}

@@ -1,0 +1,45 @@
+valkey:
+  dataService: valkey
+  strategy: {type: Recreate}
+  image: valkey
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  ports:
+  - 6379
+  args:
+  - valkey-server
+  - --save
+  - ''
+  - --appendonly
+  - 'no'
+  - --maxmemory-policy
+  - allkeys-lru
+  # Stateless cache-only Valkey (--save '' --appendonly no) runs strictly non-root with a read-only rootfs.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 1000
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  startupProbe:
+    exec: &valkey-probe
+      command:
+      - valkey-cli
+      - -e
+      - ping
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 30
+  readinessProbe:
+    exec: *valkey-probe
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    exec: *valkey-probe
+    periodSeconds: 20
+    timeoutSeconds: 10
+    failureThreshold: 4
