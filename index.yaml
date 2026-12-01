@@ -90,6 +90,103 @@ entries:
       artifacthub.io/category: monitoring-logging
       artifacthub.io/changes: |
         - kind: changed
+          description: Update pinned PostHog application, Node, recording-rasterizer, livestream, and Rust service images to the latest verified GHCR builds (multi-arch PostHog 8328c9920615, posthog-node a9f7c8bbe4ba, livestream sha-73927d87773a, capture/capture-logs sha-13da744, Rust services sha-e90f878, and linux/amd64-only recording-rasterizer 9387b1b32860). Note that upstream PostHog now reads SMTP/Slack/GitHub/Teams instance settings from environment variables rather than the database; pass them via workloads.<svc>.{env,secretEnv} or envFrom if configured.
+        - kind: fixed
+          description: Update Temporal schedule reconciliation for upstream PostHog changes (move create_upgrade_queries_schedule to products.product_analytics.backend.temporal.schedule and replace retired logs-alert-check and purge-deleted-recording-metadata schedules with upstream cleanup hooks).
+      artifacthub.io/images: |
+        - name: posthog
+          image: ghcr.io/posthog/posthog:8328c9920615d7fde2fd9dd46c8c74516c33024d
+        - name: sqlx-migrate
+          image: ghcr.io/posthog/posthog/sqlx-migrate:sha-e90f878
+        - name: browserless
+          image: ghcr.io/browserless/chromium@sha256:79a37927bdd235c8f5a299a8846c37e946c3505dff2562ece3922d4562d016a3
+        - name: capture
+          image: ghcr.io/posthog/posthog/capture:sha-13da744
+        - name: capture-logs
+          image: ghcr.io/posthog/posthog/capture-logs:sha-13da744
+        - name: clickhouse
+          image: ghcr.io/posthog/clickhouse-posthog@sha256:feac30bb98c5e66f70c88ecfa2669018ac96d251c1ac54960177500970543138
+        - name: cymbal
+          image: ghcr.io/posthog/posthog/cymbal:sha-e90f878
+        - name: postgres
+          image: postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+        - name: etcd
+          image: quay.io/coreos/etcd@sha256:b88bf32c663e2599bd3742ded6cd9106431288528c0d2c9425fb03f348f59419
+        - name: feature-flags
+          image: ghcr.io/posthog/posthog/feature-flags:sha-e90f878
+        - name: hypercache-server
+          image: ghcr.io/posthog/posthog/hypercache-server:sha-e90f878
+        - name: node
+          image: ghcr.io/posthog/posthog-node:a9f7c8bbe4ba9a0fa2ccad84410f38ba4c101b38
+        - name: kafka
+          image: quay.io/strimzi/kafka@sha256:9cea505e434a53cea40941d2c6e9aa5896792fe9c9380feb1d7adea3867a3a0b
+        - name: livestream
+          image: ghcr.io/posthog/posthog/livestream:sha-73927d87773a789f2274b370dd770301e76ce1d2
+        - name: rustfs
+          image: rustfs/rustfs@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+        - name: personhog-changelog-relay
+          image: ghcr.io/posthog/posthog/personhog-changelog-relay:sha-e90f878
+        - name: personhog-identity
+          image: ghcr.io/posthog/posthog/personhog-identity:sha-e90f878
+        - name: personhog-leader
+          image: ghcr.io/posthog/posthog/personhog-leader:sha-e90f878
+        - name: personhog-publisher
+          image: ghcr.io/posthog/posthog/personhog-publisher:sha-e90f878
+        - name: personhog-replica
+          image: ghcr.io/posthog/posthog/personhog-replica:sha-e90f878
+        - name: personhog-router
+          image: ghcr.io/posthog/posthog/personhog-router:sha-e90f878
+        - name: personhog-writer
+          image: ghcr.io/posthog/posthog/personhog-writer:sha-e90f878
+        - name: property-defs-rs
+          image: ghcr.io/posthog/posthog/property-defs-rs:sha-e90f878
+        - name: recording-rasterizer
+          image: ghcr.io/posthog/posthog-recording-rasterizer:9387b1b32860505d97c4b0b67dd48d0d7249d962
+        - name: caddy-proxy
+          image: caddy@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+        - name: redis
+          image: redis@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+        - name: temporal
+          image: temporalio/auto-setup@sha256:e9245820522233ec6a59ad69c6512ae4450705ee02bf6894fc61ba13b238c1c0
+        - name: valkey
+          image: valkey/valkey@sha256:2602ace2be6569bc2bbb06f873776516ab9089821525be34f4305c67eb9db02a
+        - name: keeper
+          image: clickhouse/clickhouse-keeper@sha256:367f3f6a113e14046a547f7ffb962d70a2fc281379d59869aa718ab372c020cf
+      artifacthub.io/license: MIT
+      artifacthub.io/links: |
+        - name: Chart source
+          url: https://github.com/korioinc/helm/tree/main/charts/posthog
+        - name: support
+          url: https://github.com/korioinc/helm/issues
+        - name: PostHog license
+          url: https://github.com/PostHog/posthog/blob/master/LICENSE
+    apiVersion: v2
+    appVersion: 8328c9920615d7fde2fd9dd46c8c74516c33024d
+    created: "2026-12-01T21:26:29.629595152Z"
+    description: PostHog with operator-managed Apache Kafka, ClickHouse and Keeper
+    digest: eb9457486993e970bd7c9707e524a00b954ef12645d3ca6a76aa71306e3a9f82
+    home: https://posthog.com
+    keywords:
+    - posthog
+    - analytics
+    - session-replay
+    - feature-flags
+    kubeVersion: '>=1.32.0-0'
+    maintainers:
+    - email: jskorlol@gmail.com
+      name: jskorlol
+    name: posthog
+    sources:
+    - https://github.com/PostHog/posthog
+    - https://github.com/korioinc/helm
+    type: application
+    urls:
+    - https://github.com/korioinc/helm/releases/download/posthog-1.0.2/posthog-1.0.2.tgz
+    version: 1.0.2
+  - annotations:
+      artifacthub.io/category: monitoring-logging
+      artifacthub.io/changes: |
+        - kind: changed
           description: Use official PostgreSQL 19.0 (inheriting the official image's versioned PGDATA=/var/lib/postgresql/19/docker) for bundled postgres-db.
       artifacthub.io/images: |
         - name: posthog
@@ -282,4 +379,4 @@ entries:
     urls:
     - https://github.com/korioinc/helm/releases/download/posthog-1.0.0/posthog-1.0.0.tgz
     version: 1.0.0
-generated: "2026-12-01T20:47:44.357115762Z"
+generated: "2026-12-01T21:26:29.629605919Z"
