@@ -46,7 +46,9 @@ workloads:
     replicas: 2
   personhog-replica:
     replicas: 2
-  ingestion-general:
+  ingestion-analytics-processor:
+    replicas: 2
+  ingestion-analytics-main:
     replicas: 2
   ingestion-sessionreplay:
     replicas: 2

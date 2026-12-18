@@ -282,7 +282,7 @@ module ArchitectureRegressions
     raise "kafka.topicConfig null key must be stripped: #{kf_null_topic_cfg}" if kf_null_topic_cfg.key?('retention.ms') || kf_null_topic_cfg['cleanup.policy'] != 'delete'
 
     sm_components = ext_docs.select { |d| d['kind'] == 'ServiceMonitor' }.map { |d| d.dig('metadata', 'labels', 'app.kubernetes.io/component') }.sort
-    raise "lightweight ServiceMonitor discovery mismatch (#{sm_components.size}): #{sm_components}" unless sm_components.size == 40 && (%w[capture cdp-data-warehouse-events cdp-hogflow-scheduler cdp-hogflow-matcher celery-worker clickhouse clickhouse-keeper cymbal-notifications etcd feature-flags recording-rasterizer temporal temporal-django-worker temporal-worker-llma-evals web] - sm_components).empty?
+    raise "lightweight ServiceMonitor discovery mismatch (#{sm_components.size}): #{sm_components}" unless sm_components.size == 48 && (%w[capture cdp-data-warehouse-events cdp-hogflow-scheduler cdp-hogflow-matcher celery-worker clickhouse clickhouse-keeper cymbal-notifications etcd feature-flags ingestion-ai ingestion-analytics-main ingestion-analytics-processor ingestion-heatmaps-consumer ingestion-heatmaps-processor ingestion-warnings-consumer ingestion-warnings-processor recording-rasterizer temporal temporal-django-worker temporal-worker-llma-evals web] - sm_components).empty?
 
     # Round-20 fixes & guardrail relaxation.
     r20_docs = render({
@@ -369,7 +369,7 @@ module ArchitectureRegressions
     })
     r21_web_env = container_env(find_dep(r21_ext_null_docs, 'web'))
     r21_pl_env = container_env(find_dep(r21_ext_null_docs, 'plugins'))
-    r21_ig_env = container_env(find_dep(r21_ext_null_docs, 'ingestion-general'))
+    r21_ig_env = container_env(find_dep(r21_ext_null_docs, 'ingestion-ai'))
     r21_rec_env = container_env(find_dep(r21_ext_null_docs, 'recording-api'))
     raise 'null external ports/user/region/buckets must fall back to chart defaults' unless env_value(r21_web_env, 'PGPORT') == '5432' &&
       env_value(r21_web_env, 'PGUSER') == 'posthog' &&

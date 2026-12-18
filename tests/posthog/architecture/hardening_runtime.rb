@@ -322,7 +322,7 @@ module ArchitectureHardeningRuntime
     cymbal_env = container_env(cymbal_dep)
     raise 'cymbal must omit unused MAXMIND_DB_PATH, PERSONS_URL, and copy-image-assets' if cymbal_env.any? { |e| %w[MAXMIND_DB_PATH PERSONS_URL].include?(e['name']) } ||
       cymbal_dep.dig('spec', 'template', 'spec', 'initContainers').any? { |c| c['name'] == 'copy-image-assets' }
-    %w[ingestion-general ingestion-sessionreplay recording-api feature-flags hypercache-server].each do |svc|
+    %w[ingestion-ai ingestion-analytics-processor ingestion-heatmaps-processor ingestion-warnings-processor ingestion-sessionreplay recording-api feature-flags hypercache-server].each do |svc|
       raise "#{svc} must omit unread OBJECT_STORAGE_FORCE_PATH_STYLE" if container_env(find_dep(default_docs, svc)).any? { |e| e['name'] == 'OBJECT_STORAGE_FORCE_PATH_STYLE' }
     end
 
@@ -513,6 +513,9 @@ module ArchitectureHardeningRuntime
     {
       'cymbal-resolution' => 50061,
       'cymbal-resolution-headless' => 50061,
+      'ingestion-analytics-processor' => 6739,
+      'ingestion-heatmaps-processor' => 6739,
+      'ingestion-warnings-processor' => 6739,
       'personhog-identity' => 50055,
       'personhog-leader' => 50053,
       'personhog-replica' => 50051,
@@ -532,13 +535,13 @@ module ArchitectureHardeningRuntime
       })
     end
     caller_workflow_jwts = %w[
-      WORKFLOWS_CANCEL_JWT_SECRET WORKFLOWS_RESCHEDULE_JWT_SECRET
+      CDP_LIQUID_VALIDATE_JWT_SECRET WORKFLOWS_CANCEL_JWT_SECRET WORKFLOWS_RESCHEDULE_JWT_SECRET
       WORKFLOWS_STEP_RESUME_JWT_SECRET WORKFLOWS_TRANSACTIONAL_EMAIL_JWT_SECRET
     ]
     verifier_workflow_jwts = %w[
       CONVERSATIONS_TICKETS_JWT_SECRET CUSTOMER_ANALYTICS_ACCOUNTS_JWT_SECRET TASKS_CREATE_JWT_SECRET
       WORKFLOW_ADD_TO_STATIC_COHORT_JWT_SECRET WORKFLOW_CLASSIFY_JWT_SECRET WORKFLOW_MESSAGE_OPT_OUT_JWT_SECRET
-      WORKFLOW_SCOUT_RUN_JWT_SECRET WORKFLOW_VISION_REQUEST_JWT_SECRET
+      WORKFLOW_SCOUT_RUN_JWT_SECRET WORKFLOW_SLACK_DM_TEAM_MEMBER_JWT_SECRET WORKFLOW_VISION_REQUEST_JWT_SECRET
     ]
     all_workflow_jwts = caller_workflow_jwts + verifier_workflow_jwts
     staging_s3_endpoints = %w[
@@ -617,7 +620,9 @@ module ArchitectureHardeningRuntime
     end
 
     plugins_env = container_env(find_dep(default_docs, 'plugins'))
-    raise 'plugins missing CAPTURE_INTERNAL_URL=http://capture:3000/capture' unless env_value(plugins_env, 'CAPTURE_INTERNAL_URL') == 'http://capture:3000/capture'
+    raise 'plugins missing CAPTURE_INTERNAL_URL/CAPTURE_AI_INTERNAL_URL/FEATURE_FLAGS_SERVICE_URL' unless env_value(plugins_env, 'CAPTURE_INTERNAL_URL') == 'http://capture:3000/capture' &&
+      env_value(plugins_env, 'CAPTURE_AI_INTERNAL_URL') == 'http://capture-ai:3000' &&
+      env_value(plugins_env, 'FEATURE_FLAGS_SERVICE_URL') == 'http://feature-flags:3001'
     raise 'plugins missing CDP_EMAIL_TRACKING_URL/TEMPORAL_HOST/TEMPORAL_PORT' unless env_value(plugins_env, 'CDP_EMAIL_TRACKING_URL') == 'https://posthog.example.test' &&
       env_value(plugins_env, 'TEMPORAL_HOST') == 'temporal' &&
       env_value(plugins_env, 'TEMPORAL_PORT') == '7233'
@@ -636,7 +641,30 @@ module ArchitectureHardeningRuntime
       p_entry = plugins_env.find { |e| e['name'] == jk }
       raise "plugins missing JWT #{jk} without optional flag: #{p_entry}" unless p_entry&.dig('valueFrom', 'secretKeyRef') == { 'name' => 'arch-runtime', 'key' => jk }
     end
-    raise 'ingestion-general missing CAPTURE_INTERNAL_URL=http://capture:3000/capture' unless env_value(container_env(find_dep(default_docs, 'ingestion-general')), 'CAPTURE_INTERNAL_URL') == 'http://capture:3000/capture'
+    %w[ingestion-ai ingestion-analytics-processor].each do |svc|
+      raise "#{svc} missing CAPTURE_INTERNAL_URL=http://capture:3000/capture" unless env_value(container_env(find_dep(default_docs, svc)), 'CAPTURE_INTERNAL_URL') == 'http://capture:3000/capture'
+    end
+    analytics_proc_env = container_env(find_dep(default_docs, 'ingestion-analytics-processor'))
+    raise 'ingestion-analytics-processor missing ingestion-api/personhog config' unless env_value(analytics_proc_env, 'PLUGIN_SERVER_MODE') == 'ingestion-api' &&
+      env_value(analytics_proc_env, 'INGESTION_PIPELINE') == 'analytics' &&
+      env_value(analytics_proc_env, 'PERSONHOG_ADDR') == 'personhog-router-leader:50054' &&
+      env_value(analytics_proc_env, 'PERSONHOG_IDENTITY_ADDR') == 'personhog-router-leader:50054'
+    {
+      'ingestion-analytics-main' => %w[events_plugin_ingestion clickhouse-ingestion http://ingestion-analytics-processor:6738],
+      'ingestion-analytics-historical' => %w[events_plugin_ingestion_historical clickhouse-ingestion-historical http://ingestion-analytics-processor:6738],
+      'ingestion-analytics-overflow' => %w[events_plugin_ingestion_overflow clickhouse-ingestion-overflow http://ingestion-analytics-processor:6738],
+      'ingestion-heatmaps-consumer' => %w[heatmaps_ingestion heatmaps_ingestion http://ingestion-heatmaps-processor:6738],
+      'ingestion-warnings-consumer' => %w[ingestion-clientwarnings-main-1 ingestion-clientwarnings-main http://ingestion-warnings-processor:6738]
+    }.each do |svc, (topic, group, worker_addr)|
+      c = find_dep(default_docs, svc).dig('spec', 'template', 'spec', 'containers', 0)
+      c_env = c.fetch('env')
+      raise "#{svc} missing startupProbe /_liveness:3301 or consumer wiring" unless c.dig('startupProbe', 'httpGet') == { 'path' => '/_liveness', 'port' => 3301 } &&
+        env_value(c_env, 'INGESTION_CONSUMER_CONSUME_TOPIC') == topic &&
+        env_value(c_env, 'INGESTION_CONSUMER_GROUP_ID') == group &&
+        env_value(c_env, 'WORKER_ADDRESSES') == worker_addr &&
+        env_value(c_env, 'CONSUMER_PARTITION_BUDGET_EVENTS') == '10000' &&
+        env_value(c_env, 'CONSUMER_IN_FLIGHT_EVENTS') == '100000'
+    end
     raise 'ingestion-logs missing SITE_URL' unless env_value(container_env(find_dep(default_docs, 'ingestion-logs')), 'SITE_URL') == 'https://posthog.example.test'
 
     rast_dep = find_dep(default_docs, 'recording-rasterizer')
@@ -770,7 +798,7 @@ module ArchitectureHardeningRuntime
       env_value(container_env(find_dep(ext_static_s3_docs, 'recording-rasterizer')), 'VIDEO_EXPORT_OBJECT_STORAGE_ENDPOINT') == 'https://s3.example.test' &&
       env_value(container_env(find_dep(ext_static_s3_docs, 'feature-flags')), 'OBJECT_STORAGE_ENDPOINT') == 'https://s3.example.test' &&
       env_value(container_env(find_dep(ext_static_s3_docs, 'hypercache-server')), 'OBJECT_STORAGE_ENDPOINT') == 'https://s3.example.test' &&
-      env_value(container_env(find_dep(ext_static_s3_docs, 'ingestion-general')), 'AI_BLOB_S3_ENDPOINT') == 'https://s3.example.test'
+      env_value(container_env(find_dep(ext_static_s3_docs, 'ingestion-ai')), 'AI_BLOB_S3_ENDPOINT') == 'https://s3.example.test'
 
     ext_aws_static_docs = render({
       'auth' => { 'existingSecret' => 'ext' },
@@ -806,7 +834,7 @@ module ArchitectureHardeningRuntime
       env_value(ext_aws_rast_env, 'VIDEO_EXPORT_OBJECT_STORAGE_ENDPOINT') == '' &&
       env_value(container_env(find_dep(ext_aws_static_docs, 'feature-flags')), 'OBJECT_STORAGE_ENDPOINT') == '' &&
       env_value(container_env(find_dep(ext_aws_static_docs, 'hypercache-server')), 'OBJECT_STORAGE_ENDPOINT') == '' &&
-      env_value(container_env(find_dep(ext_aws_static_docs, 'ingestion-general')), 'AI_BLOB_S3_ENDPOINT') == '' &&
+      env_value(container_env(find_dep(ext_aws_static_docs, 'ingestion-ai')), 'AI_BLOB_S3_ENDPOINT') == '' &&
       ext_aws_plg_env.include?({ 'name' => 'CDP_EMAIL_ATTACHMENTS_S3_ACCESS_KEY_ID', 'valueFrom' => { 'secretKeyRef' => { 'name' => 'ext', 'key' => 'S3_ACCESS_KEY' } } }) &&
       ext_aws_rast_env.include?({ 'name' => 'AWS_ACCESS_KEY_ID', 'valueFrom' => { 'secretKeyRef' => { 'name' => 'ext', 'key' => 'S3_ACCESS_KEY' } } }) &&
       env_value(ext_aws_plg_env, 'CDP_VALKEY_TLS') == 'false' &&
@@ -832,7 +860,7 @@ module ArchitectureHardeningRuntime
       env_value(container_env(find_dep(ext_aws_path_style_docs, 'recording-rasterizer')), 'VIDEO_EXPORT_OBJECT_STORAGE_ENDPOINT') == 'https://s3.cn-north-1.amazonaws.com.cn' &&
       env_value(container_env(find_dep(ext_aws_path_style_docs, 'feature-flags')), 'OBJECT_STORAGE_ENDPOINT') == 'https://s3.cn-north-1.amazonaws.com.cn' &&
       env_value(container_env(find_dep(ext_aws_path_style_docs, 'hypercache-server')), 'OBJECT_STORAGE_ENDPOINT') == 'https://s3.cn-north-1.amazonaws.com.cn' &&
-      env_value(container_env(find_dep(ext_aws_path_style_docs, 'ingestion-general')), 'AI_BLOB_S3_ENDPOINT') == 'https://s3.cn-north-1.amazonaws.com.cn'
+      env_value(container_env(find_dep(ext_aws_path_style_docs, 'ingestion-ai')), 'AI_BLOB_S3_ENDPOINT') == 'https://s3.cn-north-1.amazonaws.com.cn'
 
     ext_aws_cn_vh_docs = render({
       'auth' => { 'existingSecret' => 'ext' },
@@ -853,7 +881,7 @@ module ArchitectureHardeningRuntime
       env_value(container_env(find_dep(ext_aws_cn_vh_docs, 'recording-rasterizer')), 'VIDEO_EXPORT_OBJECT_STORAGE_ENDPOINT') == '' &&
       env_value(container_env(find_dep(ext_aws_cn_vh_docs, 'feature-flags')), 'OBJECT_STORAGE_ENDPOINT') == '' &&
       env_value(container_env(find_dep(ext_aws_cn_vh_docs, 'hypercache-server')), 'OBJECT_STORAGE_ENDPOINT') == '' &&
-      env_value(container_env(find_dep(ext_aws_cn_vh_docs, 'ingestion-general')), 'AI_BLOB_S3_ENDPOINT') == ''
+      env_value(container_env(find_dep(ext_aws_cn_vh_docs, 'ingestion-ai')), 'AI_BLOB_S3_ENDPOINT') == ''
 
     features_off_docs = render({
       'features' => {
@@ -958,14 +986,14 @@ module ArchitectureHardeningRuntime
     raise "recording-api (2Gi) must auto-derive NODE_OPTIONS=--max-old-space-size=1228, got #{def_rec_no.inspect}" unless def_rec_no == '--max-old-space-size=1228'
     node_ov_docs = render({
       'workloads' => {
-        'ingestion-general' => { 'resources' => { 'limits' => { 'memory' => '16Gi' } } },
+        'ingestion-analytics-processor' => { 'resources' => { 'limits' => { 'memory' => '16Gi' } } },
         'plugins' => { 'env' => { 'NODE_OPTIONS' => '--max-old-space-size=3072 --dns-result-order=ipv4first' } },
         'recording-api' => { 'env' => { 'NODE_OPTIONS' => '' } },
         'ingestion-logs' => { 'resources' => {} },
         'ingestion-metrics' => { 'resources' => { 'limits' => {} } }
       }
     })
-    raise 'ingestion-general (16Gi) must lift V8 4GB cap to 9830MB' unless env_value(container_env(find_dep(node_ov_docs, 'ingestion-general')), 'NODE_OPTIONS') == '--max-old-space-size=9830'
+    raise 'ingestion-analytics-processor (16Gi) must lift V8 4GB cap to 9830MB' unless env_value(container_env(find_dep(node_ov_docs, 'ingestion-analytics-processor')), 'NODE_OPTIONS') == '--max-old-space-size=9830'
     raise 'explicit workloads.plugins.env.NODE_OPTIONS must override auto-tuning' unless env_value(container_env(find_dep(node_ov_docs, 'plugins')), 'NODE_OPTIONS') == '--max-old-space-size=3072 --dns-result-order=ipv4first'
     raise 'explicit empty workloads.recording-api.env.NODE_OPTIONS must override auto-tuning' unless env_value(container_env(find_dep(node_ov_docs, 'recording-api')), 'NODE_OPTIONS') == ''
     raise 'ingestion-logs with resources: {} must omit NODE_OPTIONS' if container_env(find_dep(node_ov_docs, 'ingestion-logs')).any? { |e| e['name'] == 'NODE_OPTIONS' }
@@ -1238,7 +1266,10 @@ module ArchitectureHardeningRuntime
       dw_cdp_env.include?({ 'name' => 'INTERNAL_API_SECRET', 'valueFrom' => { 'secretKeyRef' => { 'name' => 'arch-runtime', 'key' => 'INTERNAL_API_SECRET' } } })
 
     node_producer_expectations = {
-      'ingestion-general' => %w[KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES],
+      'ingestion-ai' => %w[KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES],
+      'ingestion-analytics-processor' => %w[KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES],
+      'ingestion-heatmaps-processor' => %w[KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES],
+      'ingestion-warnings-processor' => %w[KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES],
       'ingestion-error-tracking' => %w[KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES],
       'ingestion-logs' => %w[KAFKA_WARPSTREAM_INGESTION_PRODUCER_MESSAGE_MAX_BYTES KAFKA_WARPSTREAM_LOGS_PRODUCER_MESSAGE_MAX_BYTES],
       'ingestion-traces' => %w[KAFKA_WARPSTREAM_INGESTION_PRODUCER_MESSAGE_MAX_BYTES KAFKA_WARPSTREAM_LOGS_PRODUCER_MESSAGE_MAX_BYTES],
@@ -1477,7 +1508,7 @@ module ArchitectureHardeningRuntime
     {
       'web' => %w[OBJECT_STORAGE_ACCESS_KEY_ID OBJECT_STORAGE_SECRET_ACCESS_KEY SESSION_RECORDING_V2_S3_ACCESS_KEY_ID SESSION_RECORDING_V2_S3_SECRET_ACCESS_KEY],
       'plugins' => %w[CDP_EMAIL_ATTACHMENTS_S3_ACCESS_KEY_ID CDP_EMAIL_ATTACHMENTS_S3_SECRET_ACCESS_KEY],
-      'ingestion-general' => %w[AI_BLOB_S3_ACCESS_KEY_ID AI_BLOB_S3_SECRET_ACCESS_KEY],
+      'ingestion-ai' => %w[AI_BLOB_S3_ACCESS_KEY_ID AI_BLOB_S3_SECRET_ACCESS_KEY],
       'recording-rasterizer' => %w[AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY],
       'feature-flags' => %w[AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY],
       'hypercache-server' => %w[AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY],
@@ -1498,7 +1529,7 @@ module ArchitectureHardeningRuntime
     )
     raise '2-layer recording-rasterizer.replicas=2 -> nil must restore module default 0' unless find_dep(r8_layered_rep_docs, 'recording-rasterizer').dig('spec', 'replicas') == 0
 
-    %w[ingestion-general ingestion-error-tracking].each do |svc|
+    %w[ingestion-ai ingestion-analytics-processor ingestion-heatmaps-processor ingestion-warnings-processor ingestion-error-tracking].each do |svc|
       raise "#{svc} missing SITE_URL" unless env_value(container_env(find_dep(ctx[:default_docs], svc)), 'SITE_URL') == 'https://posthog.example.test'
     end
 
@@ -1613,7 +1644,7 @@ module ArchitectureHardeningRuntime
       {
         'feature-flags' => %w[OBJECT_STORAGE_ENDPOINT],
         'hypercache-server' => %w[OBJECT_STORAGE_ENDPOINT],
-        'ingestion-general' => %w[AI_BLOB_S3_ENDPOINT],
+        'ingestion-ai' => %w[AI_BLOB_S3_ENDPOINT],
         'plugins' => %w[CDP_EMAIL_ATTACHMENTS_S3_ENDPOINT CDP_EMAIL_ATTACHMENTS_S3_PUBLIC_ENDPOINT],
         'recording-rasterizer' => %w[VIDEO_EXPORT_OBJECT_STORAGE_ENDPOINT],
         'web' => %w[NOTEBOOKS_FRAME_STORE_S3_ENDPOINT]
@@ -1869,7 +1900,8 @@ module ArchitectureHardeningRuntime
     r12_expected_dir_mount = { 'name' => 'postgres-ca', 'mountPath' => '/etc/posthog/postgres-ca', 'readOnly' => true }
     %w[
       web celery-worker celery-beat temporal-django-worker temporal-worker-llma-evals warehouse-load-worker
-      plugins ingestion-general ingestion-error-tracking ingestion-logs ingestion-metrics ingestion-sessionreplay ingestion-traces
+      plugins ingestion-ai ingestion-analytics-processor ingestion-heatmaps-processor ingestion-warnings-processor
+      ingestion-error-tracking ingestion-logs ingestion-metrics ingestion-sessionreplay ingestion-traces
       cdp-hogflow-scheduler cdp-hogflow-matcher cdp-data-warehouse-events
       feature-flags property-defs-rs property-defs-ai cymbal cymbal-resolution recording-api
       personhog-writer personhog-identity personhog-leader personhog-publisher personhog-replica temporal
@@ -1888,7 +1920,11 @@ module ArchitectureHardeningRuntime
     raise 'postgres.external.tls=true + caBundleConfigMap must default POSTGRES_TLS_CA_FILE and SQL_CA to /etc/posthog/postgres-ca/ca.crt' unless env_value(r12_temp_env, 'POSTGRES_TLS_CA_FILE') == '/etc/posthog/postgres-ca/ca.crt' &&
       env_value(r12_temp_env, 'SQL_CA') == '/etc/posthog/postgres-ca/ca.crt'
 
-    %w[caddy-proxy capture hypercache-server livestream cymbal-notifications recording-rasterizer personhog-router].each do |wk|
+    %w[
+      caddy-proxy capture hypercache-server livestream cymbal-notifications recording-rasterizer personhog-router
+      ingestion-analytics-main ingestion-analytics-historical ingestion-analytics-overflow
+      ingestion-heatmaps-consumer ingestion-warnings-consumer
+    ].each do |wk|
       dep = find_dep(r12_pg_cm_docs, wk)
       pod = dep.dig('spec', 'template', 'spec')
       raise "non-PostgreSQL #{wk} must NOT receive postgres-ca volume or mount" if (pod['volumes'] || []).any? { |v| v['name'] == 'postgres-ca' } ||
@@ -2143,12 +2179,12 @@ module ArchitectureHardeningRuntime
       'redis' => { 'enabled' => false, 'external' => { 'host' => 'redis.internal', 'port' => 6380 } },
       'workloads' => {
         'feature-flags' => { 'env' => { 'COOKIELESS_REDIS_HOST' => '127.0.0.1' } },
-        'ingestion-general' => { 'env' => { 'COOKIELESS_REDIS_HOST' => 'cl.internal' } }
+        'ingestion-analytics-processor' => { 'env' => { 'COOKIELESS_REDIS_HOST' => 'cl.internal' } }
       }
     })
     r13_cl_ff_env = container_env(find_dep(r13_cl_ff_ov_docs, 'feature-flags'))
-    r13_cl_ig_env = container_env(find_dep(r13_cl_ff_ov_docs, 'ingestion-general'))
-    raise "COOKIELESS_REDIS_HOST override must unset stale COOKIELESS_REDIS_PORT on feature-flags & ingestion-general: ff=#{r13_cl_ff_env}" unless env_value(r13_cl_ff_env, 'COOKIELESS_REDIS_HOST') == '127.0.0.1' &&
+    r13_cl_ig_env = container_env(find_dep(r13_cl_ff_ov_docs, 'ingestion-analytics-processor'))
+    raise "COOKIELESS_REDIS_HOST override must unset stale COOKIELESS_REDIS_PORT on feature-flags & ingestion-analytics-processor: ff=#{r13_cl_ff_env}" unless env_value(r13_cl_ff_env, 'COOKIELESS_REDIS_HOST') == '127.0.0.1' &&
       !r13_cl_ff_env.any? { |e| e['name'] == 'COOKIELESS_REDIS_PORT' } &&
       env_value(r13_cl_ig_env, 'COOKIELESS_REDIS_HOST') == 'cl.internal' &&
       !r13_cl_ig_env.any? { |e| e['name'] == 'COOKIELESS_REDIS_PORT' }

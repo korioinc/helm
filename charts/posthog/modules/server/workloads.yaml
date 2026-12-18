@@ -75,6 +75,32 @@ _node: &node-base
     failureThreshold: 4
   waitForBootstrap: true
 
+_ingestion-processor-base: &ingestion-processor-base
+  <<: *node-base
+  ports:
+  - 6738
+  - {name: p6739, containerPort: 6739, appProtocol: kubernetes.io/h2c}
+  lifecycle: *prestop-drain
+
+_ingestion-consumer-base: &ingestion-consumer-base
+  <<: *rust-base
+  image: ingestion-consumer
+  ports: [3301]
+  metrics: {port: 3301, path: /metrics}
+  lifecycle: *prestop-drain
+  httpProbes: {port: 3301, startupPath: /_liveness}
+
+_ingestion-consumer-env: &ingestion-consumer-env
+  BIND_HOST: 0.0.0.0
+  BIND_PORT: '3301'
+  CONSUMER_IN_FLIGHT_BYTES: '67108864'
+  CONSUMER_IN_FLIGHT_EVENTS: '100000'
+  CONSUMER_PARTITION_BUDGET_BYTES: '33554432'
+  CONSUMER_PARTITION_BUDGET_EVENTS: '10000'
+  KAFKA_CONSUMER_AUTO_OFFSET_RESET: earliest
+  KAFKA_HOSTS: kafka:9092
+  RUST_LOG: info,rdkafka=warn
+
 _django-worker-probes: &django-worker-probes
   startupProbe:
     httpGet: {path: /metrics, port: 8001}
@@ -400,15 +426,16 @@ ingestion-error-tracking:
     DATABASE_URL: DATABASE_URL
     ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
   geoip: true
-ingestion-general:
+ingestion-ai:
   <<: *node-base
-  storageAccessFeature: aiEvents
+  feature: aiEvents
+  storageAccess: true
   resources:
-    requests: {cpu: 500m, memory: 1Gi}
-    limits: {memory: 4Gi}
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
   env:
-    <<: *ch-env
     AI_BLOB_OFFLOAD_TEAMS: '*'
+    AI_BLOB_S3_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
     AI_BLOB_S3_BUCKET: '@AI_BLOB_S3_BUCKET@'
     AI_BLOB_S3_ENDPOINT: '@S3_PATH_STYLE_ENDPOINT@'
     AI_BLOB_S3_PREFIX: aio/
@@ -418,23 +445,129 @@ ingestion-general:
     CDP_REDIS_PORT: '@REDIS_PORT@'
     COOKIELESS_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
     COOKIELESS_REDIS_PORT: '@REDIS_PORT@'
+    INGESTION_CONSUMER_CONSUME_TOPIC: events_plugin_ingestion_ai
+    INGESTION_CONSUMER_GROUP_ID: clickhouse-ingestion-ai
+    INGESTION_PIPELINE: ai
     KAFKA_HOSTS: kafka:9092
     KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
     KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
     PERSONHOG_ADDR: personhog-router:50052
     PERSONHOG_ENABLED: 'true'
-    PLUGIN_SERVER_MODE: ingestion-v2-combined
+    PLUGIN_SERVER_MODE: ingestion-v2
     REDIS_URL: '@REDIS_URL@'
     SITE_URL: '@SITE_URL@'
-    AI_BLOB_S3_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
   secretEnv:
     AI_BLOB_S3_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
     BEHAVIORAL_COHORTS_DATABASE_URL: DATABASE_URL
-    CLICKHOUSE_PASSWORD: CLICKHOUSE_APP_PASSWORD
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+    PERSONS_DATABASE_URL: DATABASE_URL
+  lifecycle: *prestop-drain
+  geoip: true
+ingestion-analytics-processor:
+  <<: *ingestion-processor-base
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 4Gi}
+  env:
+    CAPTURE_INTERNAL_URL: http://capture:3000/capture
+    CDP_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    CDP_REDIS_PORT: '@REDIS_PORT@'
+    COOKIELESS_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    COOKIELESS_REDIS_PORT: '@REDIS_PORT@'
+    INGESTION_PIPELINE: analytics
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    PERSONHOG_ADDR: personhog-router-leader:50054
+    PERSONHOG_ENABLED: 'true'
+    PERSONHOG_IDENTITY_ADDR: personhog-router-leader:50054
+    PLUGIN_SERVER_MODE: ingestion-api
+    REDIS_URL: '@REDIS_URL@'
+    SITE_URL: '@SITE_URL@'
+  secretEnv:
+    BEHAVIORAL_COHORTS_DATABASE_URL: DATABASE_URL
     DATABASE_URL: DATABASE_URL
     ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
     PERSONS_DATABASE_URL: DATABASE_URL
   geoip: true
+ingestion-analytics-main:
+  <<: *ingestion-consumer-base
+  env:
+    <<: *ingestion-consumer-env
+    INGESTION_CONSUMER_CONSUME_TOPIC: events_plugin_ingestion
+    INGESTION_CONSUMER_GROUP_ID: clickhouse-ingestion
+    INGESTION_LANE: main
+    INGESTION_PIPELINE: analytics
+    WORKER_ADDRESSES: http://ingestion-analytics-processor:6738
+ingestion-analytics-historical:
+  <<: *ingestion-consumer-base
+  env:
+    <<: *ingestion-consumer-env
+    INGESTION_CONSUMER_CONSUME_TOPIC: events_plugin_ingestion_historical
+    INGESTION_CONSUMER_GROUP_ID: clickhouse-ingestion-historical
+    INGESTION_LANE: historical
+    INGESTION_PIPELINE: analytics
+    WORKER_ADDRESSES: http://ingestion-analytics-processor:6738
+ingestion-analytics-overflow:
+  <<: *ingestion-consumer-base
+  env:
+    <<: *ingestion-consumer-env
+    INGESTION_CONSUMER_CONSUME_TOPIC: events_plugin_ingestion_overflow
+    INGESTION_CONSUMER_GROUP_ID: clickhouse-ingestion-overflow
+    INGESTION_LANE: overflow
+    INGESTION_PIPELINE: analytics
+    WORKER_ADDRESSES: http://ingestion-analytics-processor:6738
+ingestion-heatmaps-processor:
+  <<: *ingestion-processor-base
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  env:
+    COOKIELESS_REDIS_HOST: '@REDIS_IOREDIS_HOST@'
+    COOKIELESS_REDIS_PORT: '@REDIS_PORT@'
+    INGESTION_PIPELINE: heatmaps
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    PLUGIN_SERVER_MODE: ingestion-api
+    REDIS_URL: '@REDIS_URL@'
+    SITE_URL: '@SITE_URL@'
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+ingestion-heatmaps-consumer:
+  <<: *ingestion-consumer-base
+  env:
+    <<: *ingestion-consumer-env
+    INGESTION_CONSUMER_CONSUME_TOPIC: heatmaps_ingestion
+    INGESTION_CONSUMER_GROUP_ID: heatmaps_ingestion
+    INGESTION_PIPELINE: heatmaps
+    WORKER_ADDRESSES: http://ingestion-heatmaps-processor:6738
+ingestion-warnings-processor:
+  <<: *ingestion-processor-base
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  env:
+    INGESTION_PIPELINE: clientwarnings
+    KAFKA_HOSTS: kafka:9092
+    KAFKA_INGESTION_DOWNSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    KAFKA_INGESTION_UPSTREAM_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
+    PLUGIN_SERVER_MODE: ingestion-api
+    REDIS_URL: '@REDIS_URL@'
+    SITE_URL: '@SITE_URL@'
+  secretEnv:
+    DATABASE_URL: DATABASE_URL
+    ENCRYPTION_SALT_KEYS: ENCRYPTION_SALT_KEYS
+ingestion-warnings-consumer:
+  <<: *ingestion-consumer-base
+  env:
+    <<: *ingestion-consumer-env
+    INGESTION_CONSUMER_CONSUME_TOPIC: ingestion-clientwarnings-main-1
+    INGESTION_CONSUMER_GROUP_ID: ingestion-clientwarnings-main
+    INGESTION_PIPELINE: clientwarnings
+    WORKER_ADDRESSES: http://ingestion-warnings-processor:6738
 ingestion-logs:
   <<: *node-base
   feature: logsMetricsTraces
@@ -533,6 +666,7 @@ plugins:
     limits: {memory: 4Gi}
   env:
     <<: *ch-env
+    CAPTURE_AI_INTERNAL_URL: http://capture-ai:3000
     CAPTURE_INTERNAL_URL: http://capture:3000/capture
     CDP_DLQ_ENABLED: 'true'
     CDP_EMAIL_ATTACHMENTS_S3_ACCESS_KEY_ID: '@OBJECT_STORAGE_ACCESS_KEY@'
@@ -553,6 +687,7 @@ plugins:
     CDP_VALKEY_HOST: '@VALKEY_HOST@'
     CDP_VALKEY_PORT: '@VALKEY_PORT@'
     CDP_VALKEY_TLS: '@VALKEY_TLS@'
+    FEATURE_FLAGS_SERVICE_URL: http://feature-flags:3001
     KAFKA_HOSTS: kafka:9092
     KAFKA_WAREHOUSE_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
     KAFKA_WARPSTREAM_CYCLOTRON_PRODUCER_MESSAGE_MAX_BYTES: '10485760'
@@ -579,6 +714,7 @@ plugins:
   secretEnv:
     BEHAVIORAL_COHORTS_DATABASE_URL: DATABASE_URL
     CDP_EMAIL_ATTACHMENTS_S3_SECRET_ACCESS_KEY: OBJECT_STORAGE_SECRET_ACCESS_KEY
+    CDP_LIQUID_VALIDATE_JWT_SECRET: CDP_LIQUID_VALIDATE_JWT_SECRET
     CDP_SEALED_STATE_KEYS: CDP_SEALED_STATE_KEYS
     CLICKHOUSE_PASSWORD: CLICKHOUSE_APP_PASSWORD
     CONVERSATIONS_TICKETS_JWT_SECRET: CONVERSATIONS_TICKETS_JWT_SECRET
@@ -595,6 +731,7 @@ plugins:
     WORKFLOW_CLASSIFY_JWT_SECRET: WORKFLOW_CLASSIFY_JWT_SECRET
     WORKFLOW_MESSAGE_OPT_OUT_JWT_SECRET: WORKFLOW_MESSAGE_OPT_OUT_JWT_SECRET
     WORKFLOW_SCOUT_RUN_JWT_SECRET: WORKFLOW_SCOUT_RUN_JWT_SECRET
+    WORKFLOW_SLACK_DM_TEAM_MEMBER_JWT_SECRET: WORKFLOW_SLACK_DM_TEAM_MEMBER_JWT_SECRET
     WORKFLOW_VISION_REQUEST_JWT_SECRET: WORKFLOW_VISION_REQUEST_JWT_SECRET
     WORKFLOWS_CANCEL_JWT_SECRET: WORKFLOWS_CANCEL_JWT_SECRET
     WORKFLOWS_RESCHEDULE_JWT_SECRET: WORKFLOWS_RESCHEDULE_JWT_SECRET

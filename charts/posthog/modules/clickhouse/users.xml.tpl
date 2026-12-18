@@ -22,6 +22,7 @@
             <!-- Local warehouse URLs redirect from HTTP to HTTPS. Native Delta follows redirects. -->
             <allow_delta_kernel_rs>{{ ternary "1" "0" (.Values.clickhouse.deltaKernelEnabled | default false) }}</allow_delta_kernel_rs>
             <optimize_rewrite_has_to_in>0</optimize_rewrite_has_to_in>
+            <optimize_const_name_size>65536</optimize_const_name_size>
             <enable_materialized_cte>1</enable_materialized_cte>
             <async_insert>0</async_insert>
             <optimize_empty_string_comparisons>0</optimize_empty_string_comparisons>

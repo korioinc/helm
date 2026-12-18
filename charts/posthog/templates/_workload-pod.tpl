@@ -72,7 +72,7 @@ automountServiceAccountToken: false
 {{- if $customSa }}
 serviceAccountName: {{ $customSa | quote }}
 {{- else if $w.waitForBootstrap }}
-{{- $hasStorage := or ($w.storageAccess | default false) (and (not (empty $w.storageAccessFeature)) (dig $w.storageAccessFeature "enabled" false $root.Values.features)) }}
+{{- $hasStorage := $w.storageAccess | default false }}
 serviceAccountName: {{ include "posthog.name" (dict "root" $root "component" (ternary "app-storage" "migration-wait" $hasStorage)) }}
 {{- else }}
 serviceAccountName: {{ include "posthog.name" (dict "root" $root "component" "default") }}
