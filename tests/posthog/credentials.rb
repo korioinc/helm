@@ -57,17 +57,23 @@ if kafka.dig('spec', 'kafka', 'listeners').any? { |l| l.key?('networkPolicyPeers
   abort 'Kafka listeners must not configure networkPolicyPeers when NetworkPolicy is removed'
 end
 
-# Verify livestream reads GeoIP from /share and ingestion-general receives ClickHouse app credentials.
 assets = docs.find { |d| d['kind'] == 'ConfigMap' && d.dig('metadata', 'name') == 'test-assets' }.fetch('data')
 ls_cfg = YAML.safe_load(assets.fetch('livestream.yaml'))
 abort 'livestream.yaml must read GeoIP from /share/GeoLite2-City.mmdb' unless ls_cfg.dig('mmdb', 'path') == '/share/GeoLite2-City.mmdb'
 
-ig_env = container_env(find_dep(docs, 'ingestion-general'))
-abort 'ingestion-general missing CLICKHOUSE_USER=app' unless ig_env.include?({ 'name' => 'CLICKHOUSE_USER', 'value' => 'app' })
-abort 'ingestion-general missing CLICKHOUSE_PASSWORD secretKeyRef' unless ig_env.include?({
-  'name' => 'CLICKHOUSE_PASSWORD',
-  'valueFrom' => { 'secretKeyRef' => { 'name' => 'runtime', 'key' => 'CLICKHOUSE_APP_PASSWORD' } }
-})
+%w[plugins recording-api].each do |svc|
+  svc_env = container_env(find_dep(docs, svc))
+  abort "#{svc} missing CLICKHOUSE_USER=app" unless svc_env.include?({ 'name' => 'CLICKHOUSE_USER', 'value' => 'app' })
+  abort "#{svc} missing CLICKHOUSE_PASSWORD secretKeyRef" unless svc_env.include?({
+    'name' => 'CLICKHOUSE_PASSWORD',
+    'valueFrom' => { 'secretKeyRef' => { 'name' => 'runtime', 'key' => 'CLICKHOUSE_APP_PASSWORD' } }
+  })
+end
+%w[ingestion-analytics-processor ingestion-ai].each do |svc|
+  if container_env(find_dep(docs, svc)).any? { |e| e['name'] == 'CLICKHOUSE_PASSWORD' }
+    abort "#{svc} must not mount unused CLICKHOUSE_PASSWORD"
+  end
+end
 
 # Verify rustfs.accessKey defaults to non-default 'posthog' and no unused assets volumes are declared.
 abort 'Rendered manifests must not use default rustfsadmin access key' if out1.include?('rustfsadmin')

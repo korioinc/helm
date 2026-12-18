@@ -3,13 +3,13 @@
 # A nonempty digest takes precedence over tag. Clear digest when switching tags.
 image:
   repository: ghcr.io/posthog/posthog
-  tag: 8328c9920615d7fde2fd9dd46c8c74516c33024d
+  tag: 91bf421c3992a75773e7b2a5194978f76b57fa22
   digest: ''
 
 images:
   sqlx-migrate:
     repository: ghcr.io/posthog/posthog/sqlx-migrate
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   browserless:
     repository: ghcr.io/browserless/chromium
@@ -17,11 +17,11 @@ images:
     digest: sha256:79a37927bdd235c8f5a299a8846c37e946c3505dff2562ece3922d4562d016a3
   capture:
     repository: ghcr.io/posthog/posthog/capture
-    tag: sha-13da744
+    tag: sha-2e041bb
     digest: ''
   capture-logs:
     repository: ghcr.io/posthog/posthog/capture-logs
-    tag: sha-13da744
+    tag: sha-2e041bb
     digest: ''
   clickhouse:
     repository: ghcr.io/posthog/clickhouse-posthog
@@ -29,7 +29,7 @@ images:
     digest: sha256:feac30bb98c5e66f70c88ecfa2669018ac96d251c1ac54960177500970543138
   cymbal:
     repository: ghcr.io/posthog/posthog/cymbal
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   postgres:
     repository: postgres
@@ -41,15 +41,19 @@ images:
     digest: sha256:b88bf32c663e2599bd3742ded6cd9106431288528c0d2c9425fb03f348f59419
   feature-flags:
     repository: ghcr.io/posthog/posthog/feature-flags
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   hypercache-server:
     repository: ghcr.io/posthog/posthog/hypercache-server
-    tag: sha-e90f878
+    tag: sha-2e041bb
+    digest: ''
+  ingestion-consumer:
+    repository: ghcr.io/posthog/posthog/ingestion-consumer
+    tag: sha-2e041bb
     digest: ''
   node:
     repository: ghcr.io/posthog/posthog-node
-    tag: a9f7c8bbe4ba9a0fa2ccad84410f38ba4c101b38
+    tag: f8c491167cbed741838b03096abf4011b635aa96
     digest: ''
   kafka:
     repository: quay.io/strimzi/kafka
@@ -57,7 +61,7 @@ images:
     digest: sha256:9cea505e434a53cea40941d2c6e9aa5896792fe9c9380feb1d7adea3867a3a0b
   livestream:
     repository: ghcr.io/posthog/posthog/livestream
-    tag: sha-73927d87773a789f2274b370dd770301e76ce1d2
+    tag: sha-cda70f651b60a3e504d841399a0c72a630d64ed7
     digest: ''
   rustfs:
     repository: rustfs/rustfs
@@ -65,39 +69,39 @@ images:
     digest: sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
   personhog-changelog-relay:
     repository: ghcr.io/posthog/posthog/personhog-changelog-relay
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   personhog-identity:
     repository: ghcr.io/posthog/posthog/personhog-identity
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   personhog-leader:
     repository: ghcr.io/posthog/posthog/personhog-leader
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   personhog-publisher:
     repository: ghcr.io/posthog/posthog/personhog-publisher
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   personhog-replica:
     repository: ghcr.io/posthog/posthog/personhog-replica
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   personhog-router:
     repository: ghcr.io/posthog/posthog/personhog-router
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   personhog-writer:
     repository: ghcr.io/posthog/posthog/personhog-writer
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   property-defs-rs:
     repository: ghcr.io/posthog/posthog/property-defs-rs
-    tag: sha-e90f878
+    tag: sha-2e041bb
     digest: ''
   recording-rasterizer:
     repository: ghcr.io/posthog/posthog-recording-rasterizer
-    tag: 9387b1b32860505d97c4b0b67dd48d0d7249d962
+    tag: f8c491167cbed741838b03096abf4011b635aa96
     digest: ''
   caddy-proxy:
     repository: caddy
@@ -380,7 +384,7 @@ temporal:
   defaultNamespaceRetention: 72h
   # Reconcile PostHog's custom search attributes (strict on bundled Temporal; best-effort with warning on external Temporal)
   # and Python Temporal schedules via a standalone temporal-schedules Job without running DB migrations.
-  # mode: self-hosted (default; reconciles 24 self-hosted schedule registrations covering alerts, alerts-platform, subscriptions, experiments timeseries, health checks, data quality cleanup/schedule reconciliation, insight query upgrades, and feature-gated workflows, and removes disabled-feature schedules), all (upstream a_init_general_queue_schedules / combined_registration(); requires Billing), or disabled.
+  # mode: self-hosted (default; reconciles 26 self-hosted schedule registrations covering alerts, alerts-platform, subscriptions, experiments timeseries, health checks, data quality cleanup/schedule reconciliation, insight query upgrades, and feature-gated workflows, and removes disabled-feature schedules), all (upstream a_init_general_queue_schedules / combined_registration(); requires Billing), or disabled.
   # Optional env, secretEnv, envFrom, extraInitContainers, extraVolumes, extraVolumeMounts, and serviceAccountName inherit/override migration.* settings (extraContainers is job-local and does not inherit migration.extraContainers).
   schedules:
     mode: self-hosted

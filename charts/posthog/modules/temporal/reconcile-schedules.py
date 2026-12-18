@@ -11,6 +11,7 @@ CORE_SCHEDULES = (
     ("products.alerts_platform.backend.temporal.schedule", "create_alerts_platform_tick_schedule"),
     ("products.alerts_platform.backend.temporal.schedule", "create_alerts_platform_expired_holds_schedule"),
     ("products.alerts_platform.backend.temporal.schedule", "create_alerts_platform_inventory_schedule"),
+    ("products.alerts_platform.backend.temporal.schedule", "create_alerts_platform_registrar_schedule"),
     ("products.experiments.backend.temporal.timeseries.schedule", "create_experiment_regular_metrics_schedules"),
     ("products.experiments.backend.temporal.timeseries.schedule", "create_experiment_saved_metrics_schedules"),
     ("posthog.temporal.health_checks.schedule", "create_health_check_schedules"),
@@ -47,12 +48,12 @@ FEATURE_SCHEDULES = (
         "FEATURE_SESSION_REPLAY",
         (
             (
-                "posthog.temporal.schedule",
+                "products.session_replay.backend.temporal.schedules",
                 "create_count_all_playlists_schedule",
                 "count-all-playlists-schedule",
             ),
             (
-                "posthog.temporal.schedule",
+                "products.session_replay.backend.temporal.schedules",
                 "create_enforce_max_replay_retention_schedule",
                 "enforce-max-replay-retention-schedule",
             ),
@@ -65,6 +66,11 @@ FEATURE_SCHEDULES = (
                 "posthog.temporal.schedule",
                 "create_error_tracking_recommendations_refresh_schedule",
                 "error-tracking-recommendations-refresh-schedule",
+            ),
+            (
+                "products.error_tracking.backend.temporal.auto_resolve.schedule",
+                "create_error_tracking_auto_resolve_schedules",
+                "error-tracking-auto-resolve-schedule",
             ),
             (
                 "products.error_tracking.backend.temporal.built_in_filters_refresh.schedule",

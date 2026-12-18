@@ -1271,7 +1271,7 @@ module ArchitectureRegressionsRecent
           'workloads' => {
             'web' => { 'env' => { 'USER_TOK_1' => '@REDIS_URL@', 'USER_TOK_2' => 'pre-@SITE_URL@' } },
             'valkey' => { 'resources' => { 'limits' => { 'memory' => '1.Gi' } } },
-            'ingestion-general' => { 'resources' => { 'limits' => { 'memory' => '+2Gi' } } },
+            'ingestion-analytics-processor' => { 'resources' => { 'limits' => { 'memory' => '+2Gi' } } },
             'plugins' => { 'resources' => { 'limits' => { 'memory' => '512000000000m' } } }
           },
           'migration' => { 'env' => { 'MIG_TOK' => '@REDIS_URL@' } }
@@ -1336,7 +1336,7 @@ module ArchitectureRegressionsRecent
       env_value(r31_web_env, 'OBJECT_STORAGE_ACCESS_KEY_ID') == 'ak@PG_HOST@' &&
       env_value(r31_web_env, 'PGUSER') == 'pguser@SITE_URL@'
     raise 'parseMemoryBytes must accept K8s millibyte, trailing-dot, and +-prefixed quantities' unless find_dep(r31_tokens_qty, 'valkey').dig('spec', 'template', 'spec', 'containers', 0, 'args').last(2) == %w[--maxmemory 768mb] &&
-      env_value(container_env(find_dep(r31_tokens_qty, 'ingestion-general')), 'NODE_OPTIONS') == '--max-old-space-size=1228' &&
+      env_value(container_env(find_dep(r31_tokens_qty, 'ingestion-analytics-processor')), 'NODE_OPTIONS') == '--max-old-space-size=1228' &&
       env_value(container_env(find_dep(r31_tokens_qty, 'plugins')), 'NODE_OPTIONS') == '--max-old-space-size=292'
     raise 'replay-capture must set RUST_LOG=info,rdkafka=warn matching sibling capture services' unless env_value(container_env(find_dep(default_docs, 'replay-capture')), 'RUST_LOG') == 'info,rdkafka=warn'
 

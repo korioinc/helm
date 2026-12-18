@@ -233,7 +233,7 @@ module ArchitectureNetworkingSecurity
           'podLabels' => { 'team' => 'core' },
           'priorityClassName' => 'web-priority'
         },
-        'ingestion-general' => {
+        'ingestion-analytics-processor' => {
           'replicas' => 2,
           'autoscaling' => { 'managedExternally' => true }
         }
@@ -257,10 +257,10 @@ module ArchitectureNetworkingSecurity
       c5_web_pod.dig('spec', 'containers', 0, 'envFrom') == [{ 'configMapRef' => { 'name' => 'extra-cm' } }] &&
       c5_web_pod.dig('spec', 'volumes').any? { |v| v['name'] == 'corp-ca' } &&
       c5_web_pod.dig('spec', 'containers', 0, 'volumeMounts').any? { |m| m['name'] == 'corp-ca' && m['mountPath'] == '/etc/ssl/corp' }
-    c5_ig_dep = find_dep(c5_docs, 'ingestion-general')
+    c5_ig_dep = find_dep(c5_docs, 'ingestion-analytics-processor')
     raise 'KEDA managedExternally must omit spec.replicas and HPA' if c5_ig_dep.fetch('spec').key?('replicas') ||
-      c5_docs.any? { |d| d['kind'] == 'HorizontalPodAutoscaler' && d.dig('metadata', 'name') == 'arch-ingestion-general' }
-    raise 'KEDA managedExternally with replicas=2 should keep PDB' unless c5_docs.any? { |d| d['kind'] == 'PodDisruptionBudget' && d.dig('metadata', 'name') == 'arch-ingestion-general' }
+      c5_docs.any? { |d| d['kind'] == 'HorizontalPodAutoscaler' && d.dig('metadata', 'name') == 'arch-ingestion-analytics-processor' }
+    raise 'KEDA managedExternally with replicas=2 should keep PDB' unless c5_docs.any? { |d| d['kind'] == 'PodDisruptionBudget' && d.dig('metadata', 'name') == 'arch-ingestion-analytics-processor' }
     c5_job_pod = c5_docs.find { |d| d['kind'] == 'Job' }.dig('spec', 'template')
     raise 'migration scheduling/annotations/priorityClassName failed' unless c5_job_pod.dig('spec', 'nodeSelector') == { 'pool' => 'ops' } &&
       c5_job_pod.dig('metadata', 'annotations', 'sidecar.istio.io/inject') == 'false' &&
@@ -412,7 +412,7 @@ module ArchitectureNetworkingSecurity
     raise 'external TLS redis must NOT append Python ssl_cert_reqs to Node plugins, must clear CDP_REDIS_HOST for native REDIS_URL fallback, and must strip CDP_REDIS_PORT' unless env_value(container_env(find_dep(clear_docs, 'plugins')), 'REDIS_URL') == 'rediss://tls-r.internal:6379/0' &&
       env_value(container_env(find_dep(clear_docs, 'plugins')), 'CDP_REDIS_HOST') == '' &&
       !container_env(find_dep(clear_docs, 'plugins')).any? { |e| e['name'] == 'CDP_REDIS_PORT' }
-    %w[recording-api ingestion-general ingestion-logs ingestion-metrics ingestion-traces ingestion-error-tracking].each do |node_svc|
+    %w[recording-api ingestion-analytics-processor ingestion-heatmaps-processor ingestion-warnings-processor ingestion-logs ingestion-metrics ingestion-traces ingestion-error-tracking].each do |node_svc|
       leaked_ports = container_env(find_dep(clear_docs, node_svc)).map { |e| e['name'] }.select { |k| k.end_with?('_REDIS_PORT') }
       raise "#{node_svc} leaked *_REDIS_PORT under external TLS redis: #{leaked_ports}" unless leaked_ports.empty?
     end
@@ -421,8 +421,8 @@ module ArchitectureNetworkingSecurity
       env_value(ff_clear_env, 'COOKIELESS_REDIS_HOST') == 'valkey' &&
       env_value(ff_clear_env, 'COOKIELESS_REDIS_PORT') == '6379'
     raise 'rustfs custom secretKeyKey failed' unless container_env(find_dep(clear_docs, 'web')).include?({ 'name' => 'OBJECT_STORAGE_SECRET_ACCESS_KEY', 'valueFrom' => { 'secretKeyRef' => { 'name' => 's3-sec', 'key' => 'CUSTOM_S3_KEY' } } })
-    raise 'aiEvents=false must strip AI_BLOB_* on ingestion-general and drop app-storage SA' if container_env(find_dep(clear_docs, 'ingestion-general')).any? { |e| e['name'].start_with?('AI_BLOB_') } ||
-      find_dep(clear_docs, 'ingestion-general').dig('spec', 'template', 'spec', 'serviceAccountName') != 'arch-migration-wait'
+    raise 'aiEvents=false must omit ingestion-ai Deployment and strip CAPTURE_AI_INTERNAL_URL on plugins' if find_dep(clear_docs, 'ingestion-ai') ||
+      container_env(find_dep(clear_docs, 'plugins')).any? { |e| e['name'] == 'CAPTURE_AI_INTERNAL_URL' }
     clear_job = clear_docs.find { |d| d['kind'] == 'Job' }
     clear_pp = clear_job.dig('spec', 'template', 'spec', 'initContainers').find { |c| c['name'] == 'postgres-patches' }
     raise 'migration jobAnnotations/extraVolumes failed' unless !clear_job.fetch('spec').key?('ttlSecondsAfterFinished') &&
@@ -455,6 +455,7 @@ module ArchitectureNetworkingSecurity
 
     # D2. ClickHouse users.xml (billing readonly=2, signals readonly=2 + SELECT-only), server.xml (daily partitions, IPv6/virtual-hosted S3/DATAWAREHOUSE_BUCKET_DOMAIN), Keeper-aware readinessProbe.
     xml_with_doc(default_users_xml_str) do |default_users_xml|
+      raise 'ClickHouse default profile missing optimize_const_name_size=65536' unless REXML::XPath.first(default_users_xml, '//profiles/default/optimize_const_name_size')&.text == '65536'
       raise 'ClickHouse billing user must use billing profile (readonly=2)' unless REXML::XPath.first(default_users_xml, '//users/billing/profile')&.text == 'billing' &&
         REXML::XPath.first(default_users_xml, '//profiles/billing/readonly')&.text == '2'
       raise "ClickHouse signals user must be SELECT-only with log revokes, got #{signals_grants}" unless signals_grants.all? { |g| g.start_with?('GRANT SELECT ', 'REVOKE SELECT ') } &&

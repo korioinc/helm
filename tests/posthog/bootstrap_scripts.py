@@ -1020,7 +1020,9 @@ def test_temporal_reconcile_schedules(data):
     with patch.dict('os.environ', {'FEATURE_DATA_WAREHOUSE': 'false', 'FEATURE_LOGS_METRICS_TRACES': 'false', 'FEATURE_SESSION_REPLAY': 'false', 'FEATURE_ERROR_TRACKING': 'false'}), patch.object(ts_ns['importlib'], 'import_module', side_effect=lambda m: fake_modules[m]):
         core_only = ts_ns['_select_schedules']('self-hosted')
         disabled_all = ts_ns['_select_disabled_schedule_ids']('self-hosted')
-    assert len(core_only) == 14 and {
+    assert 'products.session_replay.backend.temporal.schedules' in fake_modules
+    assert len(core_only) == 15 and {
+        'create_alerts_platform_registrar_schedule',
         'create_alerts_platform_tick_schedule',
         'create_experiment_regular_metrics_schedules',
         'create_health_check_schedules',
@@ -1029,10 +1031,11 @@ def test_temporal_reconcile_schedules(data):
         'create_upgrade_queries_schedule',
         'cleanup_retired_logs_alert_check_schedule',
         'cleanup_purge_deleted_recording_metadata_schedule',
-    }.issubset({fn.__name__ for fn in core_only}), f'expected 14 core schedule registrations when optional features disabled, got {len(core_only)}'
-    assert len(disabled_all) == 10 and {
+    }.issubset({fn.__name__ for fn in core_only}), f'expected 15 core schedule registrations when optional features disabled, got {len(core_only)}'
+    assert len(disabled_all) == 11 and {
         'metrics-recording-rules-schedule',
         'warehouse-sources-queue-partition-management-schedule',
+        'error-tracking-auto-resolve-schedule',
         'error-tracking-built-in-filters-refresh-schedule',
         'error-tracking-tag-rule-sweep-schedule',
     }.issubset(set(disabled_all))
@@ -1040,7 +1043,7 @@ def test_temporal_reconcile_schedules(data):
     with patch.dict('os.environ', {'FEATURE_DATA_WAREHOUSE': 'true', 'FEATURE_LOGS_METRICS_TRACES': 'true', 'FEATURE_SESSION_REPLAY': 'true', 'FEATURE_ERROR_TRACKING': 'true'}), patch.object(ts_ns['importlib'], 'import_module', side_effect=lambda m: fake_modules[m]):
         all_sh = ts_ns['_select_schedules']('self-hosted')
         disabled_none = ts_ns['_select_disabled_schedule_ids']('self-hosted')
-    assert len(all_sh) == 24, f'expected 24 self-hosted schedule registrations when all features enabled, got {len(all_sh)}'
+    assert len(all_sh) == 26, f'expected 26 self-hosted schedule registrations when all features enabled, got {len(all_sh)}'
     assert disabled_none == []
     assert ts_ns['_select_disabled_schedule_ids']('all') == []
 
@@ -1208,8 +1211,8 @@ def test_temporal_reconcile_schedules(data):
     assert connect_calls[-1] == ('temporal.ext', '7233', 'prod.ns', 'CERT_PEM', 'KEY_PEM', None)
     assert op_state['add_calls'] == [('prod.ns', {'PostHogSessionRecordingId': 2})], f'unexpected add_search_attributes calls: {op_state["add_calls"]}'
     assert events[0] == ('add_sa', {'PostHogSessionRecordingId': 2}), f'search attributes must register before schedules: {events[:3]}'
-    assert len(registered) == 24 and 'Registered 1 PostHog Temporal search attribute(s): PostHogSessionRecordingId' in out_buf.getvalue()
-    assert 'Reconciled 24 Temporal schedule registration(s)' in out_buf.getvalue()
+    assert len(registered) == 26 and 'Registered 1 PostHog Temporal search attribute(s): PostHogSessionRecordingId' in out_buf.getvalue()
+    assert 'Reconciled 26 Temporal schedule registration(s)' in out_buf.getvalue()
     assert deleted_ids == []
 
     # Second run when all search attributes already exist skips add_search_attributes and cleans up disabled-feature schedules cleanly.
@@ -1233,7 +1236,7 @@ def test_temporal_reconcile_schedules(data):
         'metrics-recording-rules-schedule',
     }
     assert 'Removed 1 stale disabled-feature Temporal schedule(s)' in cleanup_out.getvalue()
-    assert len(registered) == 22 and 'Reconciled 22 Temporal schedule registration(s)' in cleanup_out.getvalue()
+    assert len(registered) == 24 and 'Reconciled 24 Temporal schedule registration(s)' in cleanup_out.getvalue()
 
     # Non-NOT_FOUND deletion RPC errors must raise rather than being swallowed.
     deleted_ids.clear()

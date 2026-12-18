@@ -57,7 +57,9 @@ workloads:
   # Active + hot-standby pair with default 1-partition personhog_updates topic (increase partitions at install time for parallel writes).
   personhog-writer:
     replicas: 2
-  ingestion-general:
+  ingestion-analytics-processor:
+    replicas: 4
+  ingestion-analytics-main:
     replicas: 4
   ingestion-logs:
     replicas: 2

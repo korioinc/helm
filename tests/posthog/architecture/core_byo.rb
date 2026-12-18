@@ -19,7 +19,7 @@ module ArchitectureCoreByo
     raise 'generated arch-runtime Secret missing keep annotation' unless rt_sec&.dig('metadata', 'annotations', 'helm.sh/resource-policy') == 'keep'
     rt_data = rt_sec.fetch('data').transform_values { |v| Base64.strict_decode64(v) }
     expected_rt_keys = %w[
-      BROWSERLESS_SECRET CDP_SEALED_STATE_KEYS CLICKHOUSE_API_PASSWORD CLICKHOUSE_APP_PASSWORD CLICKHOUSE_BILLING_PASSWORD
+      BROWSERLESS_SECRET CDP_LIQUID_VALIDATE_JWT_SECRET CDP_SEALED_STATE_KEYS CLICKHOUSE_API_PASSWORD CLICKHOUSE_APP_PASSWORD CLICKHOUSE_BILLING_PASSWORD
       CLICKHOUSE_DICT_READER_PASSWORD CLICKHOUSE_SIGNALS_PASSWORD CONVERSATIONS_TICKETS_JWT_SECRET
       CUSTOMER_ANALYTICS_ACCOUNTS_JWT_SECRET CYCLOTRON_NODE_DATABASE_URL DATABASE_URL
       ENCRYPTION_SALT_KEYS INTERNAL_API_SECRET INTERNAL_REQUEST_TOKEN
@@ -28,7 +28,8 @@ module ArchitectureCoreByo
       TASKS_CREATE_JWT_SECRET WORKFLOWS_CANCEL_JWT_SECRET WORKFLOWS_RESCHEDULE_JWT_SECRET
       WORKFLOWS_STEP_RESUME_JWT_SECRET WORKFLOWS_TRANSACTIONAL_EMAIL_JWT_SECRET
       WORKFLOW_ADD_TO_STATIC_COHORT_JWT_SECRET WORKFLOW_CLASSIFY_JWT_SECRET
-      WORKFLOW_MESSAGE_OPT_OUT_JWT_SECRET WORKFLOW_SCOUT_RUN_JWT_SECRET WORKFLOW_VISION_REQUEST_JWT_SECRET
+      WORKFLOW_MESSAGE_OPT_OUT_JWT_SECRET WORKFLOW_SCOUT_RUN_JWT_SECRET
+      WORKFLOW_SLACK_DM_TEAM_MEMBER_JWT_SECRET WORKFLOW_VISION_REQUEST_JWT_SECRET
     ]
     raise "arch-runtime Secret keys mismatch: #{rt_data.keys.sort}" unless rt_data.keys.sort == expected_rt_keys
     raise 'arch-runtime OIDC_RSA_PRIVATE_KEY must be PEM' unless rt_data['OIDC_RSA_PRIVATE_KEY'].include?('PRIVATE KEY-----')
@@ -169,6 +170,10 @@ module ArchitectureCoreByo
     raise 'cdp-hogflow-scheduler must use non-storage arch-migration-wait ServiceAccount' unless find_dep(byo_docs, 'cdp-hogflow-scheduler').dig('spec', 'template', 'spec', 'serviceAccountName') == 'arch-migration-wait'
     raise 'cdp-hogflow-matcher must use non-storage arch-migration-wait ServiceAccount' unless find_dep(byo_docs, 'cdp-hogflow-matcher').dig('spec', 'template', 'spec', 'serviceAccountName') == 'arch-migration-wait'
     raise 'plugins must use arch-app-storage ServiceAccount for S3 email attachments' unless find_dep(byo_docs, 'plugins').dig('spec', 'template', 'spec', 'serviceAccountName') == 'arch-app-storage'
+    raise 'ingestion-ai must use arch-app-storage ServiceAccount for AI blob offload' unless find_dep(byo_docs, 'ingestion-ai').dig('spec', 'template', 'spec', 'serviceAccountName') == 'arch-app-storage'
+    %w[ingestion-analytics-processor ingestion-analytics-main ingestion-heatmaps-processor ingestion-warnings-processor].each do |w|
+      raise "#{w} must use non-storage arch-migration-wait ServiceAccount" unless find_dep(byo_docs, w).dig('spec', 'template', 'spec', 'serviceAccountName') == 'arch-migration-wait'
+    end
     raise 'recording-rasterizer must use arch-app-storage ServiceAccount' unless find_dep(byo_docs, 'recording-rasterizer').dig('spec', 'template', 'spec', 'serviceAccountName') == 'arch-app-storage'
     raise 'temporal-worker-llma-evals must use arch-app-storage ServiceAccount' unless find_dep(byo_docs, 'temporal-worker-llma-evals').dig('spec', 'template', 'spec', 'serviceAccountName') == 'arch-app-storage'
     raise 'caddy-proxy must use zero-RBAC arch-default ServiceAccount' unless find_dep(byo_docs, 'caddy-proxy').dig('spec', 'template', 'spec', 'serviceAccountName') == 'arch-default'
@@ -246,12 +251,18 @@ module ArchitectureCoreByo
       env_value(byo_rast_env, 'VIDEO_EXPORT_OBJECT_STORAGE_REGION') == 'ap-northeast-2' &&
       !byo_rast_env.any? { |e| %w[AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY].include?(e['name']) }
 
+    raise 'web missing PERSONHOG_LIFECYCLE_ADDR=personhog-router-leader:50054' unless env_value(byo_web_env, 'PERSONHOG_LIFECYCLE_ADDR') == 'personhog-router-leader:50054'
     byo_rec_env = container_env(find_dep(byo_docs, 'recording-api'))
     raise 'recording-api SESSION_RECORDING_API_REDIS_HOST must use urlSecretKey' unless byo_rec_env.include?(ext_redis_ref.merge('name' => 'SESSION_RECORDING_API_REDIS_HOST'))
-    byo_ig_env = container_env(find_dep(byo_docs, 'ingestion-general'))
-    raise 'ingestion-general COOKIELESS_REDIS_HOST & CDP_REDIS_HOST must clear to empty for native REDIS_URL fallback' unless byo_ig_env.include?(ext_redis_ref.merge('name' => 'REDIS_URL')) &&
-      env_value(byo_ig_env, 'COOKIELESS_REDIS_HOST') == '' &&
-      env_value(byo_ig_env, 'CDP_REDIS_HOST') == ''
+    %w[ingestion-analytics-processor ingestion-ai].each do |svc|
+      svc_env = container_env(find_dep(byo_docs, svc))
+      raise "#{svc} COOKIELESS_REDIS_HOST & CDP_REDIS_HOST must clear to empty for native REDIS_URL fallback" unless svc_env.include?(ext_redis_ref.merge('name' => 'REDIS_URL')) &&
+        env_value(svc_env, 'COOKIELESS_REDIS_HOST') == '' &&
+        env_value(svc_env, 'CDP_REDIS_HOST') == ''
+    end
+    byo_hm_env = container_env(find_dep(byo_docs, 'ingestion-heatmaps-processor'))
+    raise 'ingestion-heatmaps-processor COOKIELESS_REDIS_HOST must clear to empty for native REDIS_URL fallback' unless byo_hm_env.include?(ext_redis_ref.merge('name' => 'REDIS_URL')) &&
+      env_value(byo_hm_env, 'COOKIELESS_REDIS_HOST') == ''
     byo_ff_env = container_env(find_dep(byo_docs, 'feature-flags'))
     raise 'feature-flags missing OBJECT_STORAGE_REGION' unless env_value(byo_ff_env, 'OBJECT_STORAGE_REGION') == 'ap-northeast-2'
     raise 'feature-flags missing SECRET_KEY secretKeyRef' unless byo_ff_env.include?({
@@ -301,7 +312,15 @@ module ArchitectureCoreByo
       'cdp-data-warehouse-events' => { r: '/_ready', l: '/_health', port: 6738, prestop: true },
       'recording-api' => { r: '/_ready', l: '/_health', port: 6738, prestop: true },
       'recording-rasterizer' => { r: '/_ready', l: '/_health', port: 6738, prestop: true },
-      'ingestion-general' => { r: '/_ready', l: '/_health', port: 6738, prestop: false },
+      'ingestion-ai' => { r: '/_ready', l: '/_health', port: 6738, prestop: true },
+      'ingestion-analytics-processor' => { r: '/_ready', l: '/_health', port: 6738, prestop: true },
+      'ingestion-heatmaps-processor' => { r: '/_ready', l: '/_health', port: 6738, prestop: true },
+      'ingestion-warnings-processor' => { r: '/_ready', l: '/_health', port: 6738, prestop: true },
+      'ingestion-analytics-main' => { r: '/_readiness', l: '/_liveness', port: 3301, prestop: true },
+      'ingestion-analytics-historical' => { r: '/_readiness', l: '/_liveness', port: 3301, prestop: true },
+      'ingestion-analytics-overflow' => { r: '/_readiness', l: '/_liveness', port: 3301, prestop: true },
+      'ingestion-heatmaps-consumer' => { r: '/_readiness', l: '/_liveness', port: 3301, prestop: true },
+      'ingestion-warnings-consumer' => { r: '/_readiness', l: '/_liveness', port: 3301, prestop: true },
       'livestream' => { r: '/metrics', l: '/metrics', port: 8080, prestop: true },
       'personhog-router' => { r: '/_readiness', l: '/_liveness', port: 9101, prestop: true },
       'personhog-router-leader' => { r: '/_readiness', l: '/_liveness', port: 9104, prestop: true },
@@ -327,6 +346,8 @@ module ArchitectureCoreByo
       ro_root_workloads = %w[
         capture capture-ai replay-capture capture-logs feature-flags hypercache-server
         cymbal cymbal-resolution cymbal-notifications livestream property-defs-rs property-defs-ai
+        ingestion-analytics-main ingestion-analytics-historical ingestion-analytics-overflow
+        ingestion-heatmaps-consumer ingestion-warnings-consumer
         personhog-router personhog-router-leader personhog-replica personhog-leader
         personhog-identity personhog-writer personhog-publisher personhog-changelog-relay
       ]
@@ -396,7 +417,7 @@ module ArchitectureCoreByo
       replay-capture ingestion-sessionreplay recording-api recording-rasterizer
       cymbal cymbal-resolution cymbal-notifications ingestion-error-tracking
       capture-logs ingestion-logs ingestion-metrics ingestion-traces
-      capture-ai property-defs-ai temporal-worker-llma-evals
+      capture-ai ingestion-ai property-defs-ai temporal-worker-llma-evals
       cdp-data-warehouse-events warehouse-load-worker livestream browserless
     ]
     disabled_workloads.each do |w|
@@ -405,7 +426,12 @@ module ArchitectureCoreByo
       raise "disabled feature workload #{w} ServiceMonitor must be omitted" if min_docs.any? { |d| d['kind'] == 'ServiceMonitor' && d.dig('metadata', 'name') == "arch-#{w}" }
     end
     raise 'disabled errorTracking must also omit cymbal-resolution-headless Service' if min_docs.any? { |d| d['kind'] == 'Service' && d.dig('metadata', 'name') == 'cymbal-resolution-headless' }
-    %w[web capture feature-flags hypercache-server ingestion-general plugins cdp-hogflow-scheduler cdp-hogflow-matcher caddy-proxy personhog-router].each do |w|
+    %w[
+      web capture feature-flags hypercache-server
+      ingestion-analytics-processor ingestion-analytics-main ingestion-analytics-historical ingestion-analytics-overflow
+      ingestion-heatmaps-processor ingestion-heatmaps-consumer ingestion-warnings-processor ingestion-warnings-consumer
+      plugins cdp-hogflow-scheduler cdp-hogflow-matcher caddy-proxy personhog-router
+    ].each do |w|
       raise "core workload #{w} must remain enabled" unless find_dep(min_docs, w)
     end
     min_cm = min_docs.find { |d| d['kind'] == 'ConfigMap' }.fetch('data')
