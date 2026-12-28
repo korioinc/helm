@@ -1,0 +1,212 @@
+{{- include "openpanel.validate" . -}}
+{{- $cc := .Values.kafka.cruiseControl | default dict -}}
+{{- $rf := int (.Values.kafka.replicationFactor | default 1) -}}
+{{- $minIsr := int (.Values.kafka.minInSyncReplicas | default 1) -}}
+{{- $eventsPart := int (.Values.kafka.eventsTopicPartitions | default 24) -}}
+{{- $defaults := dict
+  "auto.create.topics.enable" true
+  "compression.type" "gzip"
+  "num.partitions" $eventsPart
+  "log.retention.ms" 172800000
+  "log.segment.bytes" 134217728
+  "log.roll.ms" 43200000
+  "message.max.bytes" 10485760
+  "replica.fetch.max.bytes" 10485760
+  "default.replication.factor" $rf
+  "min.insync.replicas" $minIsr
+  "offsets.topic.replication.factor" $rf
+  "transaction.state.log.replication.factor" $rf
+  "transaction.state.log.min.isr" $minIsr -}}
+{{- if ($cc.enabled | default false) -}}
+{{- $_ := set $defaults "cruise.control.metrics.topic.replication.factor" $rf -}}
+{{- $_ := set $defaults "cruise.control.metrics.topic.min.insync.replicas" $minIsr -}}
+{{- end -}}
+{{- $brokerCfg := merge (deepCopy (.Values.kafka.config | default dict)) $defaults -}}
+{{- $rackKey := trim (toString (dig "rack" "topologyKey" "" .Values.kafka | default "")) -}}
+{{- $rebalName := printf "%s-kafka-rebalance-template" .Release.Name -}}
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: {{ .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "kafka") | nindent 4 }}
+spec:
+  kafka:
+    version: {{ .Values.kafka.version | quote }}
+    metadataVersion: {{ .Values.kafka.metadataVersion | quote }}
+    image: {{ include "openpanel.image" (dict "root" . "key" "kafka") | quote }}
+    {{- with $rackKey }}
+    rack: {topologyKey: {{ . | quote }}}
+    {{- end }}
+    listeners:
+      - {name: plain, port: 9092, type: internal, tls: false}
+    config:
+      {{- toYaml $brokerCfg | nindent 6 }}
+    {{- if eq (include "openpanel.exportersEnabled" .) "true" }}
+    metricsConfig:
+      type: strimziMetricsReporter
+      {{- with (dig "metrics" "allowList" list .Values.kafka) }}
+      values:
+        allowList:
+          {{- toYaml . | nindent 10 }}
+      {{- end }}
+    {{- end }}
+    {{- with .Values.kafka.podDisruptionBudget }}
+    template:
+      podDisruptionBudget: {{ . | toJson }}
+    {{- end }}
+  entityOperator:
+    topicOperator:
+      {{- with (dig "topicOperator" "resources" nil (.Values.kafka.entityOperator | default dict)) }}
+      resources: {{ . | toJson }}
+      {{- end }}
+    template:
+      pod:
+        {{- include "openpanel.kafkaPod" (dict "root" . "scope" (.Values.kafka.entityOperator | default dict)) | nindent 8 }}
+  {{- if ($cc.enabled | default false) }}
+  cruiseControl:
+    {{- $ccCfg := merge (deepCopy ($cc.config | default dict)) (dict "sample.store.topic.replication.factor" $rf) }}
+    {{- if not $rackKey }}
+    {{- $gPkg := "com.linkedin.kafka.cruisecontrol.analyzer.goals." }}
+    {{- $hard := list (printf "%sReplicaCapacityGoal" $gPkg) (printf "%sDiskCapacityGoal" $gPkg) (printf "%sNetworkInboundCapacityGoal" $gPkg) (printf "%sNetworkOutboundCapacityGoal" $gPkg) (printf "%sCpuCapacityGoal" $gPkg) }}
+    {{- $soft := list (printf "%sReplicaDistributionGoal" $gPkg) (printf "%sDiskUsageDistributionGoal" $gPkg) (printf "%sNetworkInboundUsageDistributionGoal" $gPkg) (printf "%sNetworkOutboundUsageDistributionGoal" $gPkg) (printf "%sCpuUsageDistributionGoal" $gPkg) (printf "%sLeaderBytesInDistributionGoal" $gPkg) (printf "%sTopicReplicaDistributionGoal" $gPkg) }}
+    {{- $ccCfg = merge $ccCfg (dict "hard.goals" (join "," $hard) "default.goals" (join "," (concat $hard $soft)) "anomaly.detection.goals" (join "," (slice $hard 0 2))) }}
+    {{- end }}
+    config:
+      {{- toYaml $ccCfg | nindent 6 }}
+    {{- with $cc.brokerCapacity }}
+    brokerCapacity:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $cc.resources }}
+    resources: {{ . | toJson }}
+    {{- end }}
+    {{- if ($cc.autoRebalance | default false) }}
+    autoRebalance:
+      - {mode: add-brokers, template: {name: {{ $rebalName | quote }}}}
+      - {mode: remove-brokers, template: {name: {{ $rebalName | quote }}}}
+    {{- end }}
+    template:
+      pod:
+        {{- include "openpanel.kafkaPod" (dict "root" . "scope" $cc) | nindent 8 }}
+  {{- end }}
+  {{- if dig "exporter" "enabled" false .Values.kafka }}
+  kafkaExporter:
+    topicRegex: {{ default ".*" .Values.kafka.exporter.topicRegex | quote }}
+    groupRegex: {{ default ".*" .Values.kafka.exporter.groupRegex | quote }}
+    {{- with .Values.kafka.exporter.resources }}
+    resources: {{ . | toJson }}
+    {{- end }}
+    template:
+      pod:
+        {{- include "openpanel.kafkaPod" (dict "root" . "scope" .Values.kafka.exporter) | nindent 8 }}
+  {{- end }}
+{{- range $name := list "controllers" "brokers" }}
+{{- $pool := index $.Values.kafka $name }}
+{{- $poolName := printf "kafka-%s" (trimSuffix "s" $name) }}
+{{- $baseSc := trim (toString ($pool.storage.storageClass | default "")) }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: {{ $poolName }}
+  labels:
+    app.kubernetes.io/name: openpanel
+    app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+    strimzi.io/cluster: {{ $.Release.Name | quote }}
+spec:
+  replicas: {{ int ($pool.replicas | default (ternary 3 1 (eq $name "controllers"))) }}
+  roles: [{{ ternary "controller" "broker" (eq $name "controllers") }}]
+  {{- with $pool.resources }}
+  resources: {{ . | toJson }}
+  {{- end }}
+  {{- with $pool.jvmOptions }}
+  jvmOptions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  storage:
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: {{ $pool.storage.size | quote }}
+        {{- if eq $baseSc "-" }}
+        class: ""
+        {{- else if $baseSc }}
+        class: {{ $baseSc | quote }}
+        {{- end }}
+        deleteClaim: false
+        kraftMetadata: shared
+      {{- range ($pool.storage.extraVolumes | default list) }}
+      - id: {{ int .id }}
+        type: persistent-claim
+        size: {{ .size | quote }}
+        {{- $evSc := default $baseSc (trim (toString (.storageClass | default ""))) }}
+        {{- if eq $evSc "-" }}
+        class: ""
+        {{- else if $evSc }}
+        class: {{ $evSc | quote }}
+        {{- end }}
+        deleteClaim: false
+      {{- end }}
+  template:
+    pod:
+      {{- include "openpanel.kafkaPod" (dict "root" $ "pool" $poolName "scope" $pool) | nindent 6 }}
+{{- end }}
+{{- if and ($cc.enabled | default false) ($cc.autoRebalance | default false) }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaRebalance
+metadata:
+  name: {{ $rebalName | quote }}
+  labels:
+    app.kubernetes.io/name: openpanel
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    strimzi.io/cluster: {{ .Release.Name | quote }}
+  annotations:
+    strimzi.io/rebalance-template: "true"
+spec:
+  skipHardGoalCheck: {{ $cc.skipHardGoalCheck | default false }}
+  {{- with $cc.goals }}
+  goals:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- $keep := ternary true .Values.kafka.keepTopics (kindIs "invalid" .Values.kafka.keepTopics) }}
+{{- $events := include "openpanel.eventsTopic" . }}
+{{- $dlq := include "openpanel.dlqTopic" . }}
+{{- range $t := list (dict "name" $events "partitions" $eventsPart) (dict "name" $dlq "partitions" (int (.Values.kafka.eventsDlqTopicPartitions | default 1))) }}
+{{- $tCfg := merge (deepCopy (index ($.Values.kafka.topicConfigs | default dict) $t.name | default dict)) ($.Values.kafka.topicConfig | default dict) }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: {{ include "openpanel.topicResName" $t.name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" $ "component" "kafka-topic") | nindent 4 }}
+    strimzi.io/cluster: {{ $.Release.Name | quote }}
+  {{- if $keep }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  topicName: {{ $t.name | quote }}
+  partitions: {{ $t.partitions }}
+  replicas: {{ $rf }}
+  {{- with $tCfg }}
+  config:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "kafka") | nindent 4 }}
+spec:
+  type: ExternalName
+  externalName: {{ printf "%s-kafka-bootstrap.%s.svc.%s" .Release.Name .Release.Namespace (include "openpanel.clusterDomain" .) | quote }}
+  ports:
+    - {name: kafka, port: 9092, protocol: TCP}

@@ -21,6 +21,12 @@ for overlay in small medium large; do
     -f "charts/posthog/examples/values.${overlay}.yaml" \
     --set siteUrl=https://posthog.example.test
 done
+helm lint charts/openpanel --strict --set dashboardUrl=https://openpanel-admin.example.test
+for overlay in small medium large; do
+  helm lint charts/openpanel --strict \
+    -f "charts/openpanel/examples/values.${overlay}.yaml" \
+    --set dashboardUrl=https://openpanel-admin.example.test
+done
 
 # Validate rendered Kubernetes 1.32 core manifests strictly with kubeconform across all repo charts.
 KUBECONFIG=/dev/null helm template bk charts/bark \
@@ -63,6 +69,25 @@ for overlay in small medium large; do
   KUBECONFIG=/dev/null helm template ph charts/posthog \
     -f "charts/posthog/examples/values.${overlay}.yaml" \
     --set siteUrl=https://posthog.example.test \
+    | kubeconform -strict -kubernetes-version 1.32.0 -schema-location "$K8S_SCHEMA_LOC" -skip "$CRD_SKIP" -summary
+done
+
+# Validate rendered OpenPanel Kubernetes 1.32 core manifests.
+KUBECONFIG=/dev/null helm template op charts/openpanel \
+  --set dashboardUrl=https://openpanel-admin.example.test \
+  --set ingress.api.enabled=true \
+  --set ingress.api.host=openpanel.example.test \
+  --set ingress.dashboard.enabled=true \
+  --set ingress.dashboard.host=openpanel-admin.example.test \
+  --set metrics.exporters.enabled=true \
+  --set metrics.serviceMonitor.enabled=true \
+  --set features.splitEventWorker.enabled=true \
+  --set 'caddy-proxy.trustedProxyCIDRs[0]=10.0.0.0/8' \
+  | kubeconform -strict -kubernetes-version 1.32.0 -schema-location "$K8S_SCHEMA_LOC" -skip "$CRD_SKIP" -summary
+for overlay in small medium large; do
+  KUBECONFIG=/dev/null helm template op charts/openpanel \
+    -f "charts/openpanel/examples/values.${overlay}.yaml" \
+    --set dashboardUrl=https://openpanel-admin.example.test \
     | kubeconform -strict -kubernetes-version 1.32.0 -schema-location "$K8S_SCHEMA_LOC" -skip "$CRD_SKIP" -summary
 done
 

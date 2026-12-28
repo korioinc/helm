@@ -1,0 +1,18 @@
+{{- include "openpanel.validate" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-assets" .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "assets") | nindent 4 }}
+data:
+  Caddyfile: |
+    {{- tpl (.Files.Get "files/Caddyfile.tpl") . | nindent 4 }}
+  clickhouse-server.xml: |
+    {{- tpl (.Files.Get "files/clickhouse-server.xml.tpl") . | nindent 4 }}
+  clickhouse-cluster.xml: |
+    {{- tpl (.Files.Get "files/clickhouse-cluster.xml.tpl") . | nindent 4 }}
+  clickhouse-users.xml: |
+    {{- tpl (.Files.Get "files/clickhouse-users.xml.tpl") . | nindent 4 }}
+  bootstrap.mjs: |
+    {{- .Files.Get "files/bootstrap.mjs" | nindent 4 }}

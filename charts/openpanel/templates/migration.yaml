@@ -1,0 +1,215 @@
+{{- include "openpanel.validate" . -}}
+{{- $jobName := include "openpanel.migrationJobName" . -}}
+{{- $sec := include "openpanel.secretName" . -}}
+{{- $pgSec := default $sec (trim (toString (.Values.postgres.external.existingSecret | default ""))) -}}
+{{- $pgUrlKey := default "DATABASE_URL" (trim (toString (.Values.postgres.external.databaseUrlSecretKey | default ""))) -}}
+{{- $pgDirectKey := default "DATABASE_URL_DIRECT" (trim (toString (.Values.postgres.external.databaseDirectUrlSecretKey | default ""))) -}}
+{{- $pgHost := ternary "postgres-db" (.Values.postgres.external.host | default "") .Values.postgres.enabled -}}
+{{- $pgPort := ternary 5432 (int (.Values.postgres.external.port | default 5432)) .Values.postgres.enabled -}}
+{{- $pgUser := ternary "openpanel" (default "openpanel" .Values.postgres.external.user) .Values.postgres.enabled -}}
+{{- $apiImg := include "openpanel.image" (dict "root" . "key" "api") -}}
+{{- $timeout := toString (int (.Values.migration.timeoutSeconds | default 3600)) -}}
+{{- $topics := printf "%s,%s" (include "openpanel.topicResName" (include "openpanel.eventsTopic" .)) (include "openpanel.topicResName" (include "openpanel.dlqTopic" .)) -}}
+{{- $waitSa := printf "%s-migration-wait" .Release.Name -}}
+{{- $migSa := printf "%s-migration" .Release.Name -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $waitSa | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "migration-wait") | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $waitSa | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "migration-wait") | nindent 4 }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $waitSa | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "migration-wait") | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $waitSa | quote }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $waitSa | quote }}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $migSa | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "migration") | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $migSa | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "migration") | nindent 4 }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list]
+  - apiGroups: [clickhouse.com]
+    resources: [clickhouseclusters, keeperclusters]
+    verbs: [get, list]
+  - apiGroups: [kafka.strimzi.io]
+    resources: [kafkas, kafkatopics]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $migSa | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "migration") | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $migSa | quote }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $migSa | quote }}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $jobName | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "migration") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  backoffLimit: {{ int (.Values.migration.backoffLimit | default 3) }}
+  activeDeadlineSeconds: {{ int (.Values.migration.timeoutSeconds | default 3600) }}
+  template:
+    metadata:
+      labels:
+        {{- include "openpanel.labels" (dict "root" . "component" "migration") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $migSa | quote }}
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      {{- include "openpanel.podScheduling" (dict "root" . "workload" .Values.migration) | nindent 6 }}
+      initContainers:
+        - name: wait-for-prior-migration
+          image: {{ $apiImg | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [bun, /opt/openpanel/bootstrap.mjs, wait-prior]
+          env:
+            - {name: OPENPANEL_RELEASE, value: {{ .Release.Name | quote }}}
+            - {name: OPENPANEL_JOB, value: {{ $jobName | quote }}}
+            - {name: OPENPANEL_TIMEOUT, value: {{ $timeout | quote }}}
+          volumeMounts: [{name: scripts, mountPath: /opt/openpanel, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        - name: wait-for-kafka
+          image: {{ $apiImg | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [bun, /opt/openpanel/bootstrap.mjs, wait-kafka]
+          env:
+            - {name: OPENPANEL_CLUSTER, value: {{ .Release.Name | quote }}}
+            - {name: OPENPANEL_TOPICS, value: {{ $topics | quote }}}
+            - {name: OPENPANEL_TIMEOUT, value: {{ $timeout | quote }}}
+          volumeMounts: [{name: scripts, mountPath: /opt/openpanel, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        - name: clickhouse-operator-ready
+          image: {{ $apiImg | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [bun, /opt/openpanel/bootstrap.mjs, wait-ch]
+          env:
+            - {name: OPENPANEL_CLUSTER, value: {{ .Release.Name | quote }}}
+            - {name: OPENPANEL_KEEPER, value: {{ printf "%s-clickhouse" .Release.Name | quote }}}
+            - {name: OPENPANEL_SHARDS, value: {{ toString (int (.Values.clickhouse.shards | default 1)) | quote }}}
+            - {name: OPENPANEL_REPLICAS, value: {{ toString (int (.Values.clickhouse.replicas | default 1)) | quote }}}
+            - {name: OPENPANEL_KEEPER_REPLICAS, value: {{ toString (int (.Values.keeper.replicas | default 1)) | quote }}}
+            - {name: OPENPANEL_TIMEOUT, value: {{ $timeout | quote }}}
+          volumeMounts: [{name: scripts, mountPath: /opt/openpanel, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        - name: clickhouse-init
+          image: {{ $apiImg | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [bun, /opt/openpanel/bootstrap.mjs, init-ch]
+          env:
+            - {name: OPENPANEL_CH_HOSTS, value: {{ include "openpanel.chHosts" . | quote }}}
+            - {name: OPENPANEL_CH_DB, value: {{ include "openpanel.chDb" . | quote }}}
+            - {name: OPENPANEL_TIMEOUT, value: {{ $timeout | quote }}}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $sec | quote }}, key: CLICKHOUSE_PASSWORD}}
+          volumeMounts: [{name: scripts, mountPath: /opt/openpanel, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        - name: wait-for-postgres
+          image: {{ include "openpanel.image" (dict "root" . "key" "postgres") | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [/bin/sh, -ec, 'until pg_isready -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER"; do sleep 2; done']
+          env:
+            - {name: PG_HOST, value: {{ $pgHost | quote }}}
+            - {name: PG_PORT, value: {{ toString $pgPort | quote }}}
+            - {name: PG_USER, value: {{ $pgUser | quote }}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        - name: migrate-postgres
+          image: {{ $apiImg | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [/bin/sh, -ec, 'cd /app/packages/db && prisma migrate deploy']
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ $pgSec | quote }}, key: {{ $pgUrlKey | quote }}}}
+            - name: DATABASE_URL_DIRECT
+              valueFrom: {secretKeyRef: {name: {{ $pgSec | quote }}, key: {{ $pgDirectKey | quote }}}}
+          {{- with .Values.migration.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.migration.resources | nindent 12 }}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        - name: migrate-code
+          image: {{ $apiImg | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [bun, /opt/openpanel/bootstrap.mjs, migrate-code]
+          env:
+            - {name: NODE_ENV, value: production}
+            - {name: SELF_HOSTED, value: "true"}
+            - {name: CLICKHOUSE_CLUSTER, value: {{ ternary "true" "false" (ternary true .Values.clickhouse.clustered (kindIs "invalid" .Values.clickhouse.clustered)) | quote }}}
+            - {name: OPENPANEL_CH_MIGRATE_HOST, value: {{ include "openpanel.chPodHost" (dict "root" . "shard" 0 "replica" 0) | quote }}}
+            - {name: OPENPANEL_CH_HOSTS, value: {{ include "openpanel.chHosts" . | quote }}}
+            - {name: OPENPANEL_CH_DB, value: {{ include "openpanel.chDb" . | quote }}}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $sec | quote }}, key: CLICKHOUSE_PASSWORD}}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ $pgSec | quote }}, key: {{ $pgUrlKey | quote }}}}
+            - name: DATABASE_URL_DIRECT
+              valueFrom: {secretKeyRef: {name: {{ $pgSec | quote }}, key: {{ $pgDirectKey | quote }}}}
+            - name: CLICKHOUSE_URL
+              valueFrom: {secretKeyRef: {name: {{ $sec | quote }}, key: CLICKHOUSE_URL}}
+            - name: ENCRYPTION_KEY
+              valueFrom: {secretKeyRef: {name: {{ $sec | quote }}, key: ENCRYPTION_KEY}}
+            {{- range $k, $v := (.Values.migration.env | default dict) }}
+            - {name: {{ $k }}, value: {{ toString $v | quote }}}
+            {{- end }}
+          {{- with .Values.migration.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.migration.resources | nindent 12 }}
+          volumeMounts: [{name: scripts, mountPath: /opt/openpanel, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      containers:
+        - name: complete
+          image: {{ $apiImg | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [bun, -e, 'console.log("OpenPanel migrations complete")']
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ printf "%s-assets" .Release.Name | quote }}
+            items: [{key: bootstrap.mjs, path: bootstrap.mjs}]

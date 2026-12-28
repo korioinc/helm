@@ -1,0 +1,26 @@
+{{- include "openpanel.validate" . -}}
+{{- range $item := list (dict "name" "postgres-db" "enabled" .Values.postgres.enabled) (dict "name" "redis" "enabled" .Values.redis.enabled) }}
+{{- $cfg := index ($.Values.persistence | default dict) $item.name | default dict }}
+{{- if and $item.enabled (empty (trim (toString ($cfg.existingClaim | default "")))) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "openpanel.pvcName" (dict "root" $ "name" $item.name) | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" $ "component" $item.name) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- $sc := trim (toString ($cfg.storageClass | default "")) }}
+  {{- if eq $sc "-" }}
+  storageClassName: ""
+  {{- else if $sc }}
+  storageClassName: {{ $sc | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $cfg.size | quote }}
+{{- end }}
+{{- end }}

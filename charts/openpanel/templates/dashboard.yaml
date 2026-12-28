@@ -1,0 +1,92 @@
+{{- include "openpanel.validate" . -}}
+{{- $w := include "openpanel.workload" (dict "root" . "name" "dashboard") | fromJson -}}
+{{- $res := $w.resources | default (dict "requests" (dict "cpu" "100m" "memory" "256Mi") "limits" (dict "memory" "1Gi")) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-dashboard" .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "dashboard") | nindent 4 }}
+spec:
+  {{- if not (dig "autoscaling" "enabled" false $w) }}
+  replicas: {{ int ($w.replicas | default 1) }}
+  {{- end }}
+  revisionHistoryLimit: {{ int (.Values.revisionHistoryLimit | default 3) }}
+  selector:
+    matchLabels:
+      {{- include "openpanel.selectorLabels" (dict "root" . "component" "dashboard") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "openpanel.labels" (dict "root" . "component" "dashboard") | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ printf "%s-migration-wait" .Release.Name | quote }}
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      {{- include "openpanel.podScheduling" (dict "root" . "workload" $w) | nindent 6 }}
+      initContainers:
+        {{- include "openpanel.waitMigrationInit" (dict "root" . "imageKey" "dashboard" "runtime" "node") | nindent 8 }}
+      containers:
+        - name: dashboard
+          image: {{ include "openpanel.image" (dict "root" . "key" "dashboard") | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports:
+            - {name: p3000, containerPort: 3000}
+          env:
+            - {name: NODE_ENV, value: production}
+            - {name: SELF_HOSTED, value: "true"}
+            - {name: DASHBOARD_URL, value: {{ include "openpanel.dashboardUrl" . | quote }}}
+            - {name: API_URL, value: {{ include "openpanel.apiUrl" . | quote }}}
+            - {name: API_URL_SSR, value: "http://api:3000"}
+            {{- range $k, $v := ($w.env | default dict) }}
+            - {name: {{ $k }}, value: {{ toString $v | quote }}}
+            {{- end }}
+          resources:
+            {{- toYaml $res | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          lifecycle:
+            preStop: {sleep: {seconds: 5}}
+          startupProbe:
+            httpGet: {path: /api/healthcheck, port: 3000}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet: {path: /api/healthcheck, port: 3000}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /api/healthcheck, port: 3000}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+      volumes:
+        - name: openpanel-scripts
+          configMap:
+            name: {{ printf "%s-assets" .Release.Name | quote }}
+            items: [{key: bootstrap.mjs, path: bootstrap.mjs}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashboard
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "dashboard") | nindent 4 }}
+spec:
+  selector:
+    {{- include "openpanel.selectorLabels" (dict "root" . "component" "dashboard") | nindent 4 }}
+  ports:
+    - {name: p3000, port: 3000, targetPort: 3000}
+{{- include "openpanel.hpaAndPdb" (dict "root" . "component" "dashboard" "workload" $w) }}

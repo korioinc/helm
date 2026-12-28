@@ -1,0 +1,77 @@
+{{- include "openpanel.validate" . -}}
+{{- $ing := .Values.ingress | default dict -}}
+{{- $api := $ing.api | default dict -}}
+{{- $dash := $ing.dashboard | default dict -}}
+{{- if ($api.enabled | default false) }}
+{{- $apiHost := trim (toString ($api.host | default "")) -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ printf "%s-api" .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "caddy-proxy") | nindent 4 }}
+  {{- with $api.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $api.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with $api.tlsSecretName }}
+  tls:
+    - secretName: {{ . | quote }}
+      {{- if $apiHost }}
+      hosts: [{{ $apiHost | quote }}]
+      {{- end }}
+  {{- end }}
+  rules:
+    - host: {{ $apiHost | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: caddy-proxy
+                port: {name: api}
+{{- end }}
+{{ if ($dash.enabled | default false) }}
+{{- $dashHost := default (regexReplaceAll `:[0-9]+$` (urlParse (include "openpanel.dashboardUrl" .)).host "") (trim (toString ($dash.host | default ""))) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ printf "%s-dashboard" .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "caddy-proxy") | nindent 4 }}
+  {{- with $dash.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $dash.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with $dash.tlsSecretName }}
+  tls:
+    - secretName: {{ . | quote }}
+      {{- if $dashHost }}
+      hosts: [{{ $dashHost | quote }}]
+      {{- end }}
+  {{- end }}
+  rules:
+    {{- if $dashHost }}
+    - host: {{ $dashHost | quote }}
+      http:
+    {{- else }}
+    - http:
+    {{- end }}
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: caddy-proxy
+                port: {name: dashboard}
+{{- end }}

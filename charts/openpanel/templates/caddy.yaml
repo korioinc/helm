@@ -1,0 +1,93 @@
+{{- include "openpanel.validate" . -}}
+{{- $w := include "openpanel.workload" (dict "root" . "name" "caddy-proxy") | fromJson -}}
+{{- $res := $w.resources | default (dict "requests" (dict "cpu" "100m" "memory" "128Mi") "limits" (dict "memory" "512Mi")) -}}
+{{- $svc := (index .Values "caddy-proxy").service | default dict -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-caddy-proxy" .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "caddy-proxy") | nindent 4 }}
+spec:
+  {{- if not (dig "autoscaling" "enabled" false $w) }}
+  replicas: {{ int ($w.replicas | default 1) }}
+  {{- end }}
+  revisionHistoryLimit: {{ int (.Values.revisionHistoryLimit | default 3) }}
+  selector:
+    matchLabels:
+      {{- include "openpanel.selectorLabels" (dict "root" . "component" "caddy-proxy") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "openpanel.labels" (dict "root" . "component" "caddy-proxy") | nindent 8 }}
+      annotations:
+        checksum/caddyfile: {{ tpl (.Files.Get "files/Caddyfile.tpl") . | sha256sum | quote }}
+        {{- range $k, $v := .Values.podAnnotations }}
+        {{ $k }}: {{ toString $v | quote }}
+        {{- end }}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      {{- include "openpanel.podScheduling" (dict "root" . "workload" $w) | nindent 6 }}
+      containers:
+        - name: caddy-proxy
+          image: {{ include "openpanel.image" (dict "root" . "key" "caddy-proxy") | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [caddy]
+          args: [run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+          env:
+            - {name: XDG_CONFIG_HOME, value: /tmp/caddy-config}
+            - {name: XDG_DATA_HOME, value: /tmp/caddy-data}
+          ports:
+            - {name: api, containerPort: 8080}
+            - {name: dashboard, containerPort: 8081}
+          resources:
+            {{- toYaml $res | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          lifecycle:
+            preStop: {sleep: {seconds: 5}}
+          readinessProbe:
+            httpGet: {path: /_caddy/health, port: 8080}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /_caddy/health, port: 8080}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: caddyfile, mountPath: /etc/caddy/Caddyfile, subPath: Caddyfile, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: caddyfile
+          configMap:
+            name: {{ printf "%s-assets" .Release.Name | quote }}
+            items: [{key: Caddyfile, path: Caddyfile}]
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: caddy-proxy
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "caddy-proxy") | nindent 4 }}
+  {{- with $svc.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ default "ClusterIP" $svc.type }}
+  selector:
+    {{- include "openpanel.selectorLabels" (dict "root" . "component" "caddy-proxy") | nindent 6 }}
+  ports:
+    - {name: api, port: 80, targetPort: 8080}
+    - {name: dashboard, port: 81, targetPort: 8081}
+{{- include "openpanel.hpaAndPdb" (dict "root" . "component" "caddy-proxy" "workload" $w) }}

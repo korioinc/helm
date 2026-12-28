@@ -1,0 +1,263 @@
+images:
+  api:
+    repository: docker.openpanel.dev/openpanel-dev/api
+    tag: 3.40.5
+    digest: ''
+  dashboard:
+    repository: docker.openpanel.dev/openpanel-dev/dashboard
+    tag: 3.40.5
+    digest: ''
+  caddy-proxy:
+    repository: caddy
+    tag: 2.11.9
+    digest: sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+  clickhouse:
+    repository: clickhouse/clickhouse-server
+    tag: 26.12.10.4
+    digest: sha256:5d350b356ba0830b80b094c719d6c46daa0ce1954b9c127b29dc261c8e39e383
+  keeper:
+    repository: clickhouse/clickhouse-keeper
+    tag: 26.12.10.4
+    digest: sha256:7381fd2928565aeeb8b2f5e29eb1b28e3c7ed8abb933f0ce5341b0d1f1332260
+  kafka:
+    repository: quay.io/strimzi/kafka
+    tag: 1.4.0-kafka-4.4.0
+    digest: sha256:701c73e93a5f3b0036b1007332eaa7a333aa164be9e623297062f9b3fda010a0
+  postgres:
+    repository: postgres
+    tag: "19.0"
+    digest: sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+  redis:
+    repository: redis
+    tag: 7.2.17-alpine
+    digest: sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+clusterDomain: cluster.local
+dashboardUrl: ''
+apiUrl: ''
+
+auth:
+  existingSecret: ''
+
+openpanel:
+  allowRegistration: false
+  allowInvitation: true
+  trustedIpHeaderOrder: x-real-ip
+  disablePing: false
+  disableFaviconFetch: false
+  emailSender: ''
+  bullboard:
+    enabled: false
+    username: admin
+  env: {}
+  secretEnv: {}
+  envFrom: []
+
+features:
+  splitEventWorker:
+    enabled: false
+
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations: []
+priorityClassName: ''
+revisionHistoryLimit: 3
+podAnnotations: {}
+
+ingress:
+  api:
+    enabled: false
+    className: ''
+    host: ''
+    annotations: {}
+    tlsSecretName: ''
+  dashboard:
+    enabled: false
+    className: ''
+    host: ''
+    annotations: {}
+    tlsSecretName: ''
+
+caddy-proxy:
+  trustedProxyCIDRs: []
+  publicApiPaths:
+    - /
+    - /track
+    - /track/*
+    - /event
+    - /profile
+    - /profile/*
+    - /import/*
+    - /export/*
+    - /insights/*
+    - /manage/*
+    - /healthcheck
+  service:
+    type: ClusterIP
+    annotations: {}
+
+migration:
+  env: {}
+  secretEnv: {}
+  envFrom: []
+  timeoutSeconds: 3600
+  backoffLimit: 3
+  retryNonce: ''
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+
+postgres:
+  enabled: true
+  maxConnections: 500
+  config: {}
+  shmSizeLimit: ''
+  external:
+    host: ''
+    port: 5432
+    user: openpanel
+    existingSecret: ''
+    databaseUrlSecretKey: DATABASE_URL
+    databaseDirectUrlSecretKey: DATABASE_URL_DIRECT
+
+redis:
+  enabled: true
+  maxmemoryPolicy: noeviction
+  external:
+    host: ''
+    port: 6379
+    tls: false
+    existingSecret: ''
+    urlSecretKey: ''
+
+metrics:
+  exporters:
+    enabled: null
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+
+persistence:
+  postgres-db:
+    storageClass: ''
+    size: 20Gi
+    existingClaim: ''
+  redis:
+    storageClass: ''
+    size: 5Gi
+    existingClaim: ''
+
+workloads: {}
+
+clickhouse:
+  shards: 1
+  replicas: 1
+  clustered: true
+  database: openpanel
+  existingStateSecret: ''
+  enableDatabaseSync: false
+  nodeHostnameKey: ''
+  topologyZoneKey: ''
+  podAnnotations: {}
+  podDisruptionBudget: {}
+  resources:
+    requests: {cpu: '1', memory: 2Gi}
+    limits: {memory: 4Gi}
+  storage:
+    storageClass: ''
+    size: 50Gi
+  settings:
+    maxServerMemoryUsageToRamRatio: 0.8
+    maxMemoryUsage: null
+    markCacheSize: null
+    uncompressedCacheSize: 0
+    maxBytesBeforeExternalGroupBy: null
+    maxBytesBeforeExternalSort: null
+    backgroundPoolSize: 16
+    maxConcurrentQueries: 200
+    maxBytesToMergeAtMaxSpaceInPool: 8589934592
+    textLogLevel: warning
+    systemLogTtlDays: 7
+    extraConfig: {}
+    extraUsersConfig: {}
+
+keeper:
+  replicas: 1
+  nodeHostnameKey: ''
+  topologyZoneKey: ''
+  podAnnotations: {}
+  podDisruptionBudget: {}
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1536Mi}
+  storage:
+    storageClass: ''
+    size: 5Gi
+  extraConfig: {}
+
+kafka:
+  version: 4.4.0
+  metadataVersion: 4.4-IV2
+  keepTopics: true
+  eventsTopic: events
+  eventsDlqTopic: events-dlq
+  eventsTopicPartitions: 24
+  eventsDlqTopicPartitions: 1
+  topicConfig: {}
+  topicConfigs:
+    events-dlq:
+      retention.ms: 604800000
+  replicationFactor: 1
+  minInSyncReplicas: 1
+  rack:
+    topologyKey: ''
+  config: {}
+  podDisruptionBudget:
+    maxUnavailable: 1
+  controllers:
+    replicas: 3
+    jvmOptions: {}
+    resources:
+      requests: {cpu: 100m, memory: 768Mi}
+      limits: {memory: 1536Mi}
+    storage:
+      storageClass: ''
+      size: 5Gi
+  brokers:
+    replicas: 1
+    jvmOptions: {}
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {memory: 4Gi}
+    storage:
+      storageClass: ''
+      size: 30Gi
+      extraVolumes: []
+  entityOperator:
+    topicOperator:
+      resources:
+        requests: {cpu: 50m, memory: 256Mi}
+        limits: {memory: 512Mi}
+  cruiseControl:
+    enabled: false
+    autoRebalance: false
+    skipHardGoalCheck: false
+    brokerCapacity: {}
+    config: {}
+    goals: []
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
+  metrics:
+    allowList: []
+  exporter:
+    enabled: false
+    topicRegex: '.*'
+    groupRegex: '.*'
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {memory: 256Mi}

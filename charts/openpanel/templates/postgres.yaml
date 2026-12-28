@@ -1,0 +1,95 @@
+{{- include "openpanel.validate" . -}}
+{{- if .Values.postgres.enabled }}
+{{- $w := include "openpanel.workload" (dict "root" . "name" "postgres-db") | fromJson -}}
+{{- $res := $w.resources | default (dict "requests" (dict "cpu" "250m" "memory" "512Mi") "limits" (dict "memory" "2Gi")) -}}
+{{- $limRaw := dig "limits" "memory" "" $res | default (dig "requests" "memory" "" $res) -}}
+{{- $limBytes := int64 (include "openpanel.memBytes" $limRaw) -}}
+{{- $totalMB := div $limBytes 1048576 -}}
+{{- $sharedMB := ternary (min (max (int64 1) (div $totalMB 2)) (max (int64 16) (min (int64 4096) (div $totalMB 4)))) (int64 128) (gt $totalMB 0) -}}
+{{- $effMB := ternary (max (int64 1) (div (mul $totalMB 3) 4)) (int64 512) (gt $totalMB 0) -}}
+{{- $shm := default (printf "%dMi" $sharedMB) (trim (toString (.Values.postgres.shmSizeLimit | default ""))) -}}
+{{- $cfg := merge (deepCopy (.Values.postgres.config | default dict)) (dict "checkpoint_completion_target" "0.9" "effective_cache_size" (printf "%dMB" $effMB) "idle_in_transaction_session_timeout" 60000 "max_connections" (int (.Values.postgres.maxConnections | default 500)) "random_page_cost" "1.1" "shared_buffers" (printf "%dMB" $sharedMB)) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-postgres-db" .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "postgres-db") | nindent 4 }}
+spec:
+  replicas: {{ int ($w.replicas | default 1) }}
+  revisionHistoryLimit: {{ int (.Values.revisionHistoryLimit | default 3) }}
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      {{- include "openpanel.selectorLabels" (dict "root" . "component" "postgres-db") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "openpanel.labels" (dict "root" . "component" "postgres-db") | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      {{- include "openpanel.podScheduling" (dict "root" . "workload" $w) | nindent 6 }}
+      containers:
+        - name: postgres-db
+          image: {{ include "openpanel.image" (dict "root" . "key" "postgres") | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args:
+            - postgres
+            {{- range $k := keys $cfg | sortAlpha }}
+            - "-c"
+            - {{ printf "%s=%v" $k (index $cfg $k) | quote }}
+            {{- end }}
+          ports:
+            - {name: p5432, containerPort: 5432}
+          env:
+            - {name: POSTGRES_DB, value: openpanel}
+            - {name: POSTGRES_USER, value: openpanel}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ include "openpanel.secretName" . | quote }}, key: POSTGRES_PASSWORD}}
+          resources:
+            {{- toYaml $res | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL], add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]}
+          startupProbe:
+            exec: {command: [/bin/sh, -ec, 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" -h 127.0.0.1']}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec: {command: [/bin/sh, -ec, 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" -h 127.0.0.1']}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: {command: [/bin/sh, -ec, 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" -h 127.0.0.1']}
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: dshm, mountPath: /dev/shm}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "openpanel.pvcName" (dict "root" . "name" "postgres-db") | quote }}
+        - name: dshm
+          emptyDir: {medium: Memory, sizeLimit: {{ $shm | quote }}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-db
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "postgres-db") | nindent 4 }}
+spec:
+  selector:
+    {{- include "openpanel.selectorLabels" (dict "root" . "component" "postgres-db") | nindent 4 }}
+  ports:
+    - {name: p5432, port: 5432, targetPort: 5432}
+{{- end }}

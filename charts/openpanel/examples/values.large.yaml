@@ -1,0 +1,80 @@
+features:
+  splitEventWorker:
+    enabled: true
+
+openpanel:
+  env:
+    EVENT_BUFFER_BATCH_SIZE: '10000'
+    EVENT_BUFFER_CHUNK_SIZE: '2000'
+    PROFILE_BUFFER_BATCH_SIZE: '500'
+    CRON_CONCURRENCY: '6'
+
+workloads:
+  caddy-proxy:
+    replicas: 3
+    resources: {requests: {cpu: 500m, memory: 512Mi}, limits: {memory: 2Gi}}
+  api:
+    replicas: 6
+    resources: {requests: {cpu: "1", memory: 2Gi}, limits: {memory: 4Gi}}
+  dashboard:
+    replicas: 3
+    resources: {requests: {cpu: 500m, memory: 512Mi}, limits: {memory: 2Gi}}
+  event-worker:
+    replicas: 4
+    resources: {requests: {cpu: "1", memory: 2Gi}, limits: {memory: 4Gi}}
+  worker:
+    replicas: 4
+    resources: {requests: {cpu: "1", memory: 2Gi}, limits: {memory: 4Gi}}
+  postgres-db:
+    resources: {requests: {cpu: "2", memory: 4Gi}, limits: {memory: 8Gi}}
+  redis:
+    resources: {requests: {cpu: 500m, memory: 4Gi}, limits: {memory: 8Gi}}
+
+postgres:
+  maxConnections: 1000
+
+persistence:
+  postgres-db: {size: 100Gi}
+  redis: {size: 20Gi}
+
+kafka:
+  controllers:
+    replicas: 3
+    resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}
+    storage: {size: 10Gi}
+  brokers:
+    replicas: 5
+    jvmOptions: {-Xms: 4g, -Xmx: 4g}
+    resources: {requests: {cpu: "2", memory: 8Gi}, limits: {memory: 12Gi}}
+    storage:
+      size: 250Gi
+      extraVolumes: [{id: 1, size: 250Gi}]
+  replicationFactor: 3
+  minInSyncReplicas: 2
+  eventsTopicPartitions: 24
+  config:
+    log.retention.ms: 604800000
+    log.retention.bytes: 1073741824
+    compression.type: gzip
+  cruiseControl:
+    enabled: true
+    autoRebalance: true
+    brokerCapacity: {cpu: "4", inboundNetwork: 200MiB/s, outboundNetwork: 200MiB/s}
+
+clickhouse:
+  shards: 3
+  replicas: 2
+  nodeHostnameKey: kubernetes.io/hostname
+  podDisruptionBudget: {minAvailable: 1}
+  resources: {requests: {cpu: "4", memory: 16Gi}, limits: {memory: 32Gi}}
+  storage: {size: 500Gi}
+  settings:
+    backgroundPoolSize: 16
+    maxConcurrentQueries: 400
+    maxBytesToMergeAtMaxSpaceInPool: 34359738368
+
+keeper:
+  replicas: 3
+  nodeHostnameKey: kubernetes.io/hostname
+  resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 4Gi}}
+  storage: {size: 20Gi}

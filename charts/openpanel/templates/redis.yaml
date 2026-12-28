@@ -1,0 +1,92 @@
+{{- include "openpanel.validate" . -}}
+{{- if .Values.redis.enabled }}
+{{- $w := include "openpanel.workload" (dict "root" . "name" "redis") | fromJson -}}
+{{- $res := $w.resources | default (dict "requests" (dict "cpu" "100m" "memory" "512Mi") "limits" (dict "memory" "2Gi")) -}}
+{{- $limRaw := dig "limits" "memory" "" $res | default (dig "requests" "memory" "" $res) -}}
+{{- $maxMemMB := div (mul (div (int64 (include "openpanel.memBytes" $limRaw)) 1048576) 3) 5 -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-redis" .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "redis") | nindent 4 }}
+spec:
+  replicas: {{ int ($w.replicas | default 1) }}
+  revisionHistoryLimit: {{ int (.Values.revisionHistoryLimit | default 3) }}
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      {{- include "openpanel.selectorLabels" (dict "root" . "component" "redis") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "openpanel.labels" (dict "root" . "component" "redis") | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      {{- include "openpanel.podScheduling" (dict "root" . "workload" $w) | nindent 6 }}
+      containers:
+        - name: redis
+          image: {{ include "openpanel.image" (dict "root" . "key" "redis") | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args:
+            - redis-server
+            - --save
+            - ""
+            - --appendonly
+            - "yes"
+            - --appendfsync
+            - everysec
+            - --notify-keyspace-events
+            - Ex
+            - --maxmemory-policy
+            - {{ default "noeviction" .Values.redis.maxmemoryPolicy | quote }}
+            {{- if gt $maxMemMB 0 }}
+            - --maxmemory
+            - {{ printf "%dmb" $maxMemMB | quote }}
+            {{- end }}
+          ports:
+            - {name: p6379, containerPort: 6379}
+          resources:
+            {{- toYaml $res | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL], add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]}
+          startupProbe:
+            exec: {command: [redis-cli, -e, ping]}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec: {command: [redis-cli, -e, ping]}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: {command: [redis-cli, -e, ping]}
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "openpanel.pvcName" (dict "root" . "name" "redis") | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "redis") | nindent 4 }}
+spec:
+  selector:
+    {{- include "openpanel.selectorLabels" (dict "root" . "component" "redis") | nindent 4 }}
+  ports:
+    - {name: p6379, port: 6379, targetPort: 6379}
+{{- end }}

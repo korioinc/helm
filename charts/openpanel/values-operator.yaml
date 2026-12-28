@@ -1,0 +1,26 @@
+# Apply to oci://ghcr.io/clickhouse/clickhouse-operator-helm version 0.0.9.
+# Add your OpenPanel release namespace to watchNamespaces (alongside any existing namespaces such as tools-posthog).
+controller:
+  watchNamespaces: [tools-openpanel]
+  pdbManagement:
+    enabled: true
+  networkPolicyManagement:
+    enabled: false
+manager:
+  replicas: 1
+  nodeSelector:
+    kubernetes.io/os: linux
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+crd:
+  enabled: true
+  keep: true
+certManager:
+  enabled: true
+webhook:
+  enabled: true
+prometheus:
+  enabled: false
+networkPolicy:
+  enabled: false
