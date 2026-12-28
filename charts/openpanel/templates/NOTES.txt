@@ -1,0 +1,28 @@
+OpenPanel {{ .Release.Name }} ({{ .Chart.Version }}) in namespace {{ .Release.Namespace }}.
+
+Dashboard URL: {{ include "openpanel.dashboardUrl" . }}
+Admin API URL: {{ include "openpanel.apiUrl" . }}
+{{- $apiIng := (.Values.ingress | default dict).api | default dict }}
+{{- if and ($apiIng.enabled | default false) (not (empty ($apiIng.host | default ""))) }}
+SDK API Host:  https://{{ $apiIng.host }}
+{{- end }}
+
+Check cluster status:
+  kubectl -n {{ .Release.Namespace }} get kafka,kafkanodepool,kafkatopic,clickhousecluster,keepercluster,jobs,pods,pvc,ingress
+  kubectl -n {{ .Release.Namespace }} logs job/{{ include "openpanel.migrationJobName" . }} -c migrate-code
+
+{{- if and (or (hasPrefix "docker.openpanel.dev/" (toString .Values.images.api.repository)) (hasPrefix "docker.openpanel.dev/" (toString .Values.images.dashboard.repository))) (empty .Values.imagePullSecrets) }}
+
+WARNING: images.api/dashboard point to docker.openpanel.dev without imagePullSecrets.
+  Provide imagePullSecrets or override images.{api,dashboard} to your own built registry images.
+{{- end }}
+{{- if empty ((index .Values "caddy-proxy").trustedProxyCIDRs | default list) }}
+
+Note: Set caddy-proxy.trustedProxyCIDRs (e.g. ["10.42.0.0/21"] or your Ingress/LB CIDR) so Caddy preserves client IPs.
+{{- end }}
+{{- if and (ge (int .Values.kafka.replicationFactor) 2) (eq (int .Values.kafka.minInSyncReplicas) (int .Values.kafka.replicationFactor)) }}
+
+WARNING: kafka.minInSyncReplicas equals kafka.replicationFactor; broker rolling restarts will pause producer writes.
+{{- end }}
+
+Note: PVCs, migration Jobs, KafkaTopics, and generated Secrets carry helm.sh/resource-policy: keep.

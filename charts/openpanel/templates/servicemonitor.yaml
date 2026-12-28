@@ -1,0 +1,39 @@
+{{- include "openpanel.validate" . -}}
+{{- $sm := dig "serviceMonitor" dict (.Values.metrics | default dict) -}}
+{{- if ($sm.enabled | default false) }}
+{{- $interval := default "30s" $sm.interval -}}
+{{- $timeout := default "10s" $sm.scrapeTimeout -}}
+{{- $monitors := list
+  (dict "kind" "ServiceMonitor" "ep" "endpoints" "name" "api" "port" "p3000" "path" "/metrics" "sel" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "api"))
+  (dict "kind" "ServiceMonitor" "ep" "endpoints" "name" "worker" "port" "p3000" "path" "/metrics" "sel" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "worker"))
+  (dict "kind" "ServiceMonitor" "ep" "endpoints" "name" "clickhouse" "port" "metrics" "path" "/metrics" "sel" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "clickhouse"))
+  (dict "kind" "ServiceMonitor" "ep" "endpoints" "name" "clickhouse-keeper" "port" "metrics" "path" "/metrics" "sel" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "clickhouse-keeper"))
+  (dict "kind" "PodMonitor" "ep" "podMetricsEndpoints" "name" "kafka" "port" "tcp-prometheus" "path" "/metrics" "sel" (dict "strimzi.io/cluster" .Release.Name "strimzi.io/kind" "Kafka" "strimzi.io/component-type" "kafka")) -}}
+{{- if dig "splitEventWorker" "enabled" false (.Values.features | default dict) -}}
+{{- $monitors = append $monitors (dict "kind" "ServiceMonitor" "ep" "endpoints" "name" "event-worker" "port" "p3000" "path" "/metrics" "sel" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "event-worker")) -}}
+{{- end -}}
+{{- if dig "exporter" "enabled" false .Values.kafka -}}
+{{- $monitors = append $monitors (dict "kind" "PodMonitor" "ep" "podMetricsEndpoints" "name" "kafka-exporter" "port" "tcp-prometheus" "path" "/metrics" "sel" (dict "strimzi.io/cluster" .Release.Name "strimzi.io/kind" "Kafka" "strimzi.io/name" (printf "%s-kafka-exporter" .Release.Name))) -}}
+{{- end -}}
+{{- range $m := $monitors }}
+---
+apiVersion: monitoring.coreos.io/v1
+kind: {{ $m.kind }}
+metadata:
+  name: {{ printf "%s-%s" $.Release.Name $m.name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" $ "component" $m.name) | nindent 4 }}
+    {{- with $sm.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- toYaml $m.sel | nindent 6 }}
+  {{ $m.ep }}:
+    - port: {{ $m.port | quote }}
+      path: {{ $m.path | quote }}
+      interval: {{ $interval | quote }}
+      scrapeTimeout: {{ $timeout | quote }}
+{{- end }}
+{{- end }}

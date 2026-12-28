@@ -40,7 +40,7 @@ jobs:
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
       - name: Package charts
-        run: helm package charts/bark charts/multica-runtime-controller charts/magpie charts/posthog --destination .cr-release-packages
+        run: helm package charts/bark charts/multica-runtime-controller charts/magpie charts/posthog charts/openpanel --destination .cr-release-packages
       - name: Install chart-releaser
         shell: bash
         run: |

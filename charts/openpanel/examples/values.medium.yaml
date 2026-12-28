@@ -1,0 +1,57 @@
+workloads:
+  caddy-proxy:
+    replicas: 2
+    resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+  api:
+    replicas: 2
+    resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}
+  dashboard:
+    replicas: 2
+    resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 1Gi}}
+  worker:
+    replicas: 3
+    resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}
+  postgres-db:
+    resources: {requests: {cpu: "1", memory: 2Gi}, limits: {memory: 4Gi}}
+  redis:
+    resources: {requests: {cpu: 250m, memory: 2Gi}, limits: {memory: 4Gi}}
+
+persistence:
+  postgres-db: {size: 50Gi}
+  redis: {size: 10Gi}
+
+kafka:
+  controllers:
+    replicas: 3
+  brokers:
+    replicas: 3
+    resources: {requests: {cpu: "1", memory: 2Gi}, limits: {memory: 4Gi}}
+    storage: {size: 100Gi}
+    jvmOptions: {-Xms: 1g, -Xmx: 2g}
+  replicationFactor: 3
+  minInSyncReplicas: 2
+  eventsTopicPartitions: 24
+  config:
+    log.retention.ms: 259200000
+    log.segment.bytes: 67108864
+    log.retention.bytes: 268435456
+  cruiseControl:
+    enabled: true
+    autoRebalance: true
+    brokerCapacity: {cpu: "2", inboundNetwork: 100MiB/s, outboundNetwork: 100MiB/s}
+
+clickhouse:
+  shards: 2
+  replicas: 2
+  nodeHostnameKey: kubernetes.io/hostname
+  resources: {requests: {cpu: "2", memory: 8Gi}, limits: {memory: 16Gi}}
+  storage: {size: 250Gi}
+  settings:
+    backgroundPoolSize: 16
+    maxBytesToMergeAtMaxSpaceInPool: 17179869184
+
+keeper:
+  replicas: 3
+  nodeHostnameKey: kubernetes.io/hostname
+  resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+  storage: {size: 10Gi}

@@ -1,0 +1,29 @@
+kafka:
+  controllers:
+    replicas: 1
+  brokers:
+    replicas: 1
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 2Gi}
+    storage: {size: 20Gi}
+  replicationFactor: 1
+  minInSyncReplicas: 1
+  eventsTopicPartitions: 8
+  config:
+    log.segment.bytes: 67108864
+    log.retention.bytes: 67108864
+
+clickhouse:
+  shards: 1
+  replicas: 1
+  resources:
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {memory: 4Gi}
+  storage: {size: 50Gi}
+  settings:
+    backgroundPoolSize: 8
+    maxBytesToMergeAtMaxSpaceInPool: 4294967296
+
+keeper:
+  replicas: 1

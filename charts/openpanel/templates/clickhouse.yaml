@@ -1,0 +1,238 @@
+{{- include "openpanel.validate" . -}}
+{{- $stateSec := include "openpanel.chStateSecretName" . -}}
+{{- $keeperName := printf "%s-clickhouse" .Release.Name -}}
+{{- $chDb := include "openpanel.chDb" . -}}
+{{- $expOn := eq (include "openpanel.exportersEnabled" .) "true" -}}
+{{- $promCfg := dict "prometheus" (dict "endpoint" "/metrics" "port" 9363 "metrics" true "events" true "asynchronous_metrics" true) -}}
+{{- if empty (trim (toString (.Values.clickhouse.existingStateSecret | default ""))) }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $stateSec -}}
+{{- $sdata := deepCopy ($existing.data | default dict) -}}
+{{- range $k := list "interserver-password" "management-password" "cluster-secret" -}}
+{{- if empty (index $sdata $k) }}{{- $_ := set $sdata $k (randAlphaNum 32 | b64enc) -}}{{- end -}}
+{{- end -}}
+{{- if empty (index $sdata "keeper-identity") }}{{- $_ := set $sdata "keeper-identity" (printf "clickhouse:%s" (randAlphaNum 32) | b64enc) -}}{{- end -}}
+{{- if empty (index $sdata "named-collections-key") }}{{- $_ := set $sdata "named-collections-key" (randBytes 16 | b64dec | printf "%x" | b64enc) -}}{{- end -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $stateSec | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "clickhouse-state") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  {{- toYaml $sdata | nindent 2 }}
+---
+{{- end }}
+apiVersion: clickhouse.com/v1alpha1
+kind: ClickHouseCluster
+metadata:
+  name: {{ .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "clickhouse") | nindent 4 }}
+spec:
+  shards: {{ int (.Values.clickhouse.shards | default 1) }}
+  replicas: {{ int (.Values.clickhouse.replicas | default 1) }}
+  clusterDomain: {{ include "openpanel.clusterDomain" . | quote }}
+  keeperClusterRef:
+    name: {{ $keeperName }}
+  externalSecret:
+    name: {{ $stateSec | quote }}
+    policy: Observe
+  labels:
+    openpanel.dev/release: {{ .Release.Name | quote }}
+    app.kubernetes.io/component: clickhouse
+  annotations:
+    checksum/openpanel-assets: {{ printf "%s%s%s" (tpl (.Files.Get "files/clickhouse-server.xml.tpl") .) (tpl (.Files.Get "files/clickhouse-cluster.xml.tpl") .) (tpl (.Files.Get "files/clickhouse-users.xml.tpl") .) | sha256sum | quote }}
+    {{- range $k, $v := merge (deepCopy (.Values.clickhouse.podAnnotations | default dict)) (.Values.podAnnotations | default dict) }}
+    {{ $k }}: {{ toString $v | quote }}
+    {{- end }}
+  settings:
+    defaultUserPassword:
+      passwordType: password
+      secret: {name: {{ $stateSec | quote }}, key: management-password}
+    enableDatabaseSync: {{ .Values.clickhouse.enableDatabaseSync | default false }}
+    logger:
+      level: information
+      logToFile: false
+    {{- $chExtra := merge (deepCopy (.Values.clickhouse.settings.extraConfig | default dict)) (ternary $promCfg dict $expOn) }}
+    {{- with $chExtra }}
+    extraConfig:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with .Values.clickhouse.settings.extraUsersConfig }}
+    extraUsersConfig:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  {{- with .Values.clickhouse.podDisruptionBudget }}
+  podDisruptionBudget: {{ . | toJson }}
+  {{- end }}
+  dataVolumeClaimSpec:
+    accessModes: [ReadWriteOnce]
+    {{- $chSc := trim (toString (.Values.clickhouse.storage.storageClass | default "")) }}
+    {{- if eq $chSc "-" }}
+    storageClassName: ""
+    {{- else if $chSc }}
+    storageClassName: {{ $chSc | quote }}
+    {{- end }}
+    resources:
+      requests:
+        storage: {{ .Values.clickhouse.storage.size | quote }}
+  podTemplate:
+    {{- include "openpanel.podScheduling" (dict "root" . "workload" .Values.clickhouse) | nindent 4 }}
+    {{- with .Values.clickhouse.nodeHostnameKey }}
+    nodeHostnameKey: {{ . | quote }}
+    {{- end }}
+    {{- with .Values.clickhouse.topologyZoneKey }}
+    topologyZoneKey: {{ . | quote }}
+    {{- end }}
+    terminationGracePeriodSeconds: 120
+    volumes:
+      - name: openpanel-server-config
+        configMap:
+          name: {{ printf "%s-assets" .Release.Name | quote }}
+          items:
+            - {key: clickhouse-server.xml, path: 50-openpanel-server.xml}
+            - {key: clickhouse-cluster.xml, path: 50-openpanel-cluster.xml}
+      - name: openpanel-users-config
+        configMap:
+          name: {{ printf "%s-assets" .Release.Name | quote }}
+          items:
+            - {key: clickhouse-users.xml, path: 50-openpanel-users.xml}
+  containerTemplate:
+    image:
+      {{- include "openpanel.operatorImage" .Values.images.clickhouse | nindent 6 }}
+    imagePullPolicy: {{ .Values.imagePullPolicy }}
+    resources:
+      {{- toYaml .Values.clickhouse.resources | nindent 6 }}
+    readinessProbe:
+      exec:
+        command:
+          - clickhouse-client
+          - --config-file=/etc/clickhouse-client/config.yaml
+          - --host=127.0.0.1
+          - --port=9000
+          - --query
+          - >-
+            SELECT (SELECT count() FROM system.zookeeper WHERE path = '/'),
+            throwIf(EXISTS (SELECT 1 FROM system.asynchronous_loader WHERE status = 'PENDING' OR is_executing = 1), 'ClickHouse async database loading in progress'),
+            throwIf(EXISTS (SELECT 1 FROM system.replicas WHERE database = '{{ $chDb }}' AND (is_readonly OR is_session_expired)), 'OpenPanel replica unavailable'),
+            throwIf((SELECT count() FROM system.tables WHERE database = '{{ $chDb }}') = 0 AND (SELECT count() FROM system.zookeeper WHERE path IN (SELECT concat('/clickhouse/{{ .Release.Name }}/default/tables/', name, '/openpanel/v1') FROM system.zookeeper WHERE path IN (SELECT '/clickhouse/{{ .Release.Name }}/default/tables' FROM system.zookeeper WHERE path IN (SELECT '/clickhouse/{{ .Release.Name }}/default' FROM system.zookeeper WHERE path IN (SELECT '/clickhouse/{{ .Release.Name }}' FROM system.zookeeper WHERE path IN (SELECT '/clickhouse' FROM system.zookeeper WHERE path = '/' AND name = 'clickhouse') AND name = '{{ .Release.Name }}') AND name = 'default') AND name = 'tables'))) >= 5, 'OpenPanel replica tables not initialized')
+            SETTINGS log_queries = 0
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    env:
+      - name: CLICKHOUSE_PASSWORD
+        valueFrom: {secretKeyRef: {name: {{ include "openpanel.secretName" . | quote }}, key: CLICKHOUSE_PASSWORD}}
+    volumeMounts:
+      - {name: openpanel-server-config, mountPath: /etc/clickhouse-server/config.d, readOnly: true}
+      - {name: openpanel-users-config, mountPath: /etc/clickhouse-server/users.d, readOnly: true}
+---
+apiVersion: clickhouse.com/v1alpha1
+kind: KeeperCluster
+metadata:
+  name: {{ $keeperName }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "clickhouse-keeper") | nindent 4 }}
+spec:
+  replicas: {{ int (.Values.keeper.replicas | default 1) }}
+  clusterDomain: {{ include "openpanel.clusterDomain" . | quote }}
+  labels:
+    openpanel.dev/release: {{ .Release.Name | quote }}
+    app.kubernetes.io/component: clickhouse-keeper
+  {{- $kpAnn := merge (deepCopy (.Values.keeper.podAnnotations | default dict)) (.Values.podAnnotations | default dict) }}
+  {{- with $kpAnn }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  settings:
+    logger:
+      level: information
+      logToFile: false
+    {{- $kpExtra := merge (deepCopy (.Values.keeper.extraConfig | default dict)) (ternary $promCfg dict $expOn) }}
+    {{- with $kpExtra }}
+    extraConfig:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  {{- with .Values.keeper.podDisruptionBudget }}
+  podDisruptionBudget: {{ . | toJson }}
+  {{- end }}
+  dataVolumeClaimSpec:
+    accessModes: [ReadWriteOnce]
+    {{- $kpSc := trim (toString (.Values.keeper.storage.storageClass | default "")) }}
+    {{- if eq $kpSc "-" }}
+    storageClassName: ""
+    {{- else if $kpSc }}
+    storageClassName: {{ $kpSc | quote }}
+    {{- end }}
+    resources:
+      requests:
+        storage: {{ .Values.keeper.storage.size | quote }}
+  podTemplate:
+    {{- include "openpanel.podScheduling" (dict "root" . "workload" .Values.keeper) | nindent 4 }}
+    {{- with .Values.keeper.nodeHostnameKey }}
+    nodeHostnameKey: {{ . | quote }}
+    {{- end }}
+    {{- with .Values.keeper.topologyZoneKey }}
+    topologyZoneKey: {{ . | quote }}
+    {{- end }}
+    terminationGracePeriodSeconds: 120
+  containerTemplate:
+    image:
+      {{- include "openpanel.operatorImage" .Values.images.keeper | nindent 6 }}
+    imagePullPolicy: {{ .Values.imagePullPolicy }}
+    resources:
+      {{- toYaml .Values.keeper.resources | nindent 6 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "clickhouse") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: {{ $keeperName }}
+    clickhouse.com/role: clickhouse-server
+  ports:
+    - {name: http, port: 8123, targetPort: 8123, appProtocol: http}
+    - {name: native, port: 9000, targetPort: 9000}
+    {{- if $expOn }}
+    - {name: metrics, port: 9363, targetPort: 9363, appProtocol: http}
+    {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-query
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "clickhouse-query") | nindent 4 }}
+spec:
+  selector:
+    app: {{ $keeperName }}
+    clickhouse.com/role: clickhouse-server
+  ports:
+    - {name: http, port: 8123, targetPort: 8123, appProtocol: http}
+    - {name: native, port: 9000, targetPort: 9000}
+{{- if $expOn }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-keeper-metrics
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "clickhouse-keeper") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    openpanel.dev/release: {{ .Release.Name | quote }}
+    app.kubernetes.io/component: clickhouse-keeper
+    clickhouse.com/role: clickhouse-keeper
+  ports:
+    - {name: metrics, port: 9363, targetPort: 9363, appProtocol: http}
+{{- end }}

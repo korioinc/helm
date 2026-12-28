@@ -1,0 +1,88 @@
+{{- include "openpanel.validate" . -}}
+{{- $w := include "openpanel.workload" (dict "root" . "name" "api") | fromJson -}}
+{{- $res := $w.resources | default (dict "requests" (dict "cpu" "250m" "memory" "512Mi") "limits" (dict "memory" "2Gi")) -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-api" .Release.Name | quote }}
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "api") | nindent 4 }}
+spec:
+  {{- if not (dig "autoscaling" "enabled" false $w) }}
+  replicas: {{ int ($w.replicas | default 1) }}
+  {{- end }}
+  revisionHistoryLimit: {{ int (.Values.revisionHistoryLimit | default 3) }}
+  selector:
+    matchLabels:
+      {{- include "openpanel.selectorLabels" (dict "root" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "openpanel.labels" (dict "root" . "component" "api") | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ printf "%s-migration-wait" .Release.Name | quote }}
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      {{- include "openpanel.podScheduling" (dict "root" . "workload" $w) | nindent 6 }}
+      initContainers:
+        {{- include "openpanel.waitMigrationInit" (dict "root" . "imageKey" "api" "runtime" "bun") | nindent 8 }}
+      containers:
+        - name: api
+          image: {{ include "openpanel.image" (dict "root" . "key" "api") | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports:
+            - {name: p3000, containerPort: 3000}
+          env:
+            {{- include "openpanel.appEnv" (dict "root" . "role" "api" "workload" $w "extraEnv" (dict "DISABLE_BULLBOARD" "true")) | nindent 12 }}
+          {{- with (concat (.Values.openpanel.envFrom | default list) ($w.envFrom | default list)) }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml $res | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          lifecycle:
+            preStop: {sleep: {seconds: 5}}
+          startupProbe:
+            httpGet: {path: /healthz/ready, port: 3000}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /healthz/ready, port: 3000}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz/live, port: 3000}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+      volumes:
+        - name: openpanel-scripts
+          configMap:
+            name: {{ printf "%s-assets" .Release.Name | quote }}
+            items: [{key: bootstrap.mjs, path: bootstrap.mjs}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels:
+    {{- include "openpanel.labels" (dict "root" . "component" "api") | nindent 4 }}
+spec:
+  selector:
+    {{- include "openpanel.selectorLabels" (dict "root" . "component" "api") | nindent 4 }}
+  ports:
+    - {name: p3000, port: 3000, targetPort: 3000}
+{{- include "openpanel.hpaAndPdb" (dict "root" . "component" "api" "workload" $w) }}
