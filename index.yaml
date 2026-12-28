@@ -89,6 +89,60 @@ entries:
   - annotations:
       artifacthub.io/category: monitoring-logging
       artifacthub.io/changes: |
+        - kind: changed
+          description: Upgrade bundled Redis default image to redis:8.12.2-alpine (pinned by multi-arch OCI digest).
+      artifacthub.io/images: |
+        - name: api
+          image: docker.openpanel.dev/openpanel-dev/api:3.40.5
+        - name: dashboard
+          image: docker.openpanel.dev/openpanel-dev/dashboard:3.40.5
+        - name: caddy-proxy
+          image: caddy@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+        - name: clickhouse
+          image: clickhouse/clickhouse-server@sha256:5d350b356ba0830b80b094c719d6c46daa0ce1954b9c127b29dc261c8e39e383
+        - name: keeper
+          image: clickhouse/clickhouse-keeper@sha256:7381fd2928565aeeb8b2f5e29eb1b28e3c7ed8abb933f0ce5341b0d1f1332260
+        - name: kafka
+          image: quay.io/strimzi/kafka@sha256:701c73e93a5f3b0036b1007332eaa7a333aa164be9e623297062f9b3fda010a0
+        - name: postgres
+          image: postgres@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+        - name: redis
+          image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+      artifacthub.io/license: MIT
+      artifacthub.io/links: |
+        - name: Chart source
+          url: https://github.com/korioinc/helm/tree/main/charts/openpanel
+        - name: support
+          url: https://github.com/korioinc/helm/issues
+        - name: OpenPanel license
+          url: https://github.com/Openpanel-dev/openpanel/blob/main/LICENSE.md
+    apiVersion: v2
+    appVersion: 3.40.5
+    created: "2026-12-28T17:37:13.931358782Z"
+    description: OpenPanel with operator-managed Apache Kafka, ClickHouse and Keeper
+    digest: 50ffb6533aac24551b16e215ca88f9577a07431a6b41d5d6834870a7ff24c7cf
+    home: https://openpanel.dev
+    keywords:
+    - openpanel
+    - analytics
+    - product-analytics
+    - web-analytics
+    - session-replay
+    kubeVersion: '>=1.32.0-0'
+    maintainers:
+    - email: jskorlol@gmail.com
+      name: jskorlol
+    name: openpanel
+    sources:
+    - https://github.com/Openpanel-dev/openpanel
+    - https://github.com/korioinc/helm
+    type: application
+    urls:
+    - https://github.com/korioinc/helm/releases/download/openpanel-0.1.1/openpanel-0.1.1.tgz
+    version: 0.1.1
+  - annotations:
+      artifacthub.io/category: monitoring-logging
+      artifacthub.io/changes: |
         - kind: added
           description: Initial OpenPanel v3 Helm chart with Strimzi-managed Apache Kafka (gzip default with static codec validation rejecting lz4/snappy/zstd unsupported by kafkajs), ClickHouse Operator-managed ClickHouse and Keeper, bundled PostgreSQL 19.0 and Redis (with external BYO options), dual-port Caddy proxy for isolated public API and admin Dashboard Ingresses, content-hashed Prisma and ClickHouse code migrations (with automatic MaterializedView reattachment after table-rename migrations), and Prometheus ServiceMonitor/PodMonitor support.
       artifacthub.io/images: |
@@ -537,4 +591,4 @@ entries:
     urls:
     - https://github.com/korioinc/helm/releases/download/posthog-1.0.0/posthog-1.0.0.tgz
     version: 1.0.0
-generated: "2026-12-28T17:27:18.474398958Z"
+generated: "2026-12-28T17:37:14.117095733Z"
