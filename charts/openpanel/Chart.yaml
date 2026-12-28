@@ -2,7 +2,7 @@ apiVersion: v2
 name: openpanel
 description: OpenPanel with operator-managed Apache Kafka, ClickHouse and Keeper
 type: application
-version: 0.1.0
+version: 0.1.1
 appVersion: "3.40.5"
 kubeVersion: ">=1.32.0-0"
 home: https://openpanel.dev
@@ -29,8 +29,8 @@ annotations:
     - name: OpenPanel license
       url: https://github.com/Openpanel-dev/openpanel/blob/main/LICENSE.md
   artifacthub.io/changes: |
-    - kind: added
-      description: Initial OpenPanel v3 Helm chart with Strimzi-managed Apache Kafka (gzip default with static codec validation rejecting lz4/snappy/zstd unsupported by kafkajs), ClickHouse Operator-managed ClickHouse and Keeper, bundled PostgreSQL 19.0 and Redis (with external BYO options), dual-port Caddy proxy for isolated public API and admin Dashboard Ingresses, content-hashed Prisma and ClickHouse code migrations (with automatic MaterializedView reattachment after table-rename migrations), and Prometheus ServiceMonitor/PodMonitor support.
+    - kind: changed
+      description: Upgrade bundled Redis default image to redis:8.12.2-alpine (pinned by multi-arch OCI digest).
   artifacthub.io/images: |
     - name: api
       image: docker.openpanel.dev/openpanel-dev/api:3.40.5
@@ -47,4 +47,4 @@ annotations:
     - name: postgres
       image: postgres@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
     - name: redis
-      image: redis@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+      image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
