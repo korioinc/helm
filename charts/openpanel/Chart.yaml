@@ -2,7 +2,7 @@ apiVersion: v2
 name: openpanel
 description: OpenPanel with operator-managed Apache Kafka, ClickHouse and Keeper
 type: application
-version: 0.1.1
+version: 0.1.2
 appVersion: "3.40.5"
 kubeVersion: ">=1.32.0-0"
 home: https://openpanel.dev
@@ -29,13 +29,15 @@ annotations:
     - name: OpenPanel license
       url: https://github.com/Openpanel-dev/openpanel/blob/main/LICENSE.md
   artifacthub.io/changes: |
-    - kind: changed
-      description: Upgrade bundled Redis default image to redis:8.12.2-alpine (pinned by multi-arch OCI digest).
+    - kind: fixed
+      description: Whitelist private docker.openpanel.dev api and dashboard images in artifacthub.io/images so Artifact Hub scans bundled public images without pull errors.
   artifacthub.io/images: |
     - name: api
       image: docker.openpanel.dev/openpanel-dev/api:3.40.5
+      whitelisted: true
     - name: dashboard
       image: docker.openpanel.dev/openpanel-dev/dashboard:3.40.5
+      whitelisted: true
     - name: caddy-proxy
       image: caddy@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
     - name: clickhouse
